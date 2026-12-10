@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'none'; media-src 'none'">
+  <title>Seyn — Interactive Prototype</title>
+  <link rel="stylesheet" href="styles/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Seyn</span></div>
+      <nav class="nav-group">
+        <button class="nav-item active" data-route="home"><span data-icon="home"></span>Home</button>
+        <button class="nav-item" data-route="search"><span data-icon="search"></span>Search</button>
+        <button class="nav-item" data-route="library"><span data-icon="library"></span>Library</button>
+      </nav>
+      <div class="nav-divider"></div>
+      <nav class="nav-group">
+        <button class="nav-item" data-route="playlists"><span data-icon="playlist"></span>Playlists</button>
+        <button class="nav-item" data-route="likes"><span data-icon="heart"></span>Likes <em id="likeCount">3</em></button>
+        <button class="nav-item" data-route="history"><span data-icon="history"></span>History</button>
+      </nav>
+      <button class="nav-item settings-link" data-route="settings"><span data-icon="settings"></span>Settings</button>
+      <div class="sidebar-footer"><span class="status-dot"></span><span>Prototype mode</span></div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="search-field">
+          <span data-icon="search" aria-hidden="true"></span>
+          <input id="globalSearch" type="search" placeholder="Search music, artists, videos…" aria-label="Search music">
+          <button id="clearSearch" class="icon-button subtle" aria-label="Clear search" hidden><span data-icon="close"></span></button>
+        </div>
+        <div class="top-actions">
+          <button class="icon-button" aria-label="Cast"><span data-icon="cast"></span></button>
+          <button class="icon-button" data-route="settings" aria-label="Open settings"><span data-icon="settings"></span></button>
+          <button class="window-button" aria-label="Minimize">−</button><button class="window-button" aria-label="Maximize">□</button><button class="window-button close" aria-label="Close">×</button>
+        </div>
+      </header>
+      <div id="viewRoot" class="view-root" tabindex="-1"></div>
+    </main>
+
+    <aside id="contextPanel" class="context-panel" aria-label="Now playing context">
+      <div class="panel-tabs" role="tablist">
+        <button class="panel-tab active" data-panel="lyrics" role="tab">Lyrics</button>
+        <button class="panel-tab" data-panel="queue" role="tab">Queue</button>
+      </div>
+      <div id="panelContent" class="panel-content"></div>
+    </aside>
+  </div>
+
+  <footer class="player-bar" aria-label="Playback controls">
+    <button id="miniPlayer" class="mini-track" aria-label="Open now playing">
+      <img id="miniArt" alt=""><span><strong id="miniTitle"></strong><small id="miniArtist"></small></span>
+    </button>
+    <div class="player-controls">
+      <div class="transport">
+        <button class="transport-button" data-action="shuffle" aria-label="Shuffle"><span data-icon="shuffle"></span></button>
+        <button class="transport-button" data-action="previous" aria-label="Previous"><span data-icon="previous"></span></button>
+        <button id="playButton" class="play-button" data-action="toggle" aria-label="Play"><span data-icon="play"></span></button>
+        <button class="transport-button" data-action="next" aria-label="Next"><span data-icon="next"></span></button>
+        <button class="transport-button" data-action="repeat" aria-label="Repeat"><span data-icon="repeat"></span></button>
+      </div>
+      <div class="progress-row"><span id="elapsed">2:14</span><input id="seek" type="range" min="0" max="100" value="54" aria-label="Seek"><span id="duration">4:10</span></div>
+    </div>
+    <div class="player-actions">
+      <button class="icon-button" id="playerLyrics" aria-label="Toggle lyrics"><span data-icon="lyrics"></span></button>
+      <button class="icon-button" id="playerQueue" aria-label="Toggle queue"><span data-icon="queue"></span></button>
+      <button class="icon-button" id="muteButton" aria-label="Mute"><span data-icon="volume"></span></button>
+      <input id="volume" type="range" min="0" max="100" value="72" aria-label="Volume">
+    </div>
+  </footer>
+  <script type="module" src="scripts/app.js"></script>
+</body>
+</html>
