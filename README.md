@@ -94,6 +94,8 @@ Users installing a packaged release do not need to manually create a Python virt
 
 System media tools such as FFmpeg and `yt-dlp` may still be used by the application where applicable.
 
+Seyn discovers Python, FFmpeg, and `yt-dlp` from `PATH`. If a tool has a non-standard installation path, configure `SEYN_PYTHON`, `SEYN_FFMPEG`, or `SEYN_YTDLP` before launching the application.
+
 ---
 
 ## Clone and Run
@@ -127,6 +129,13 @@ Start the application:
 
 ```bash
 npm start
+```
+
+Run verification before opening a pull request:
+
+```bash
+npm test
+npm run check
 ```
 
 ### Windows
@@ -257,6 +266,8 @@ package.json                    Node.js and Electron configuration
 ## Architecture
 
 Seyn is built using Electron.
+
+The current process and service boundaries are documented in [`docs/architecture.md`](docs/architecture.md). The renderer is being migrated incrementally from its original single-file prototype into feature modules; new privileged behavior belongs in a main-process service and IPC handler, not in the renderer.
 
 ### Main Process
 

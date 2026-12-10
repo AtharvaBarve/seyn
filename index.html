@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: file:; media-src 'self' https: file:; style-src 'self'; script-src 'self'; connect-src https:;" />
     <title>Seyn</title>
     <link rel="stylesheet" href="style.css" />
   </head>
@@ -228,6 +229,7 @@
         </div>
       </div>
     </div>
+    <script src="src/shared/playbackPolicy.js"></script>
     <script src="renderer.js"></script>
   </body>
 </html>

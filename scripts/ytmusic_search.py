@@ -4,8 +4,14 @@
 import argparse
 import json
 import sys
+import time
 
-from ytmusicapi import YTMusic
+
+def emit_phase(phase, started_at=None):
+    payload = {"phase": phase}
+    if started_at is not None:
+        payload["elapsedMs"] = round((time.perf_counter() - started_at) * 1000, 3)
+    print(f"[seyn-python] {json.dumps(payload)}", file=sys.stderr, flush=True)
 
 
 def get_artist_name(item):
@@ -25,6 +31,8 @@ def best_thumbnail(item):
 
 
 def main():
+    script_started_at = time.perf_counter()
+    emit_phase("script-start", script_started_at)
     parser = argparse.ArgumentParser(description="Search YouTube Music via ytmusicapi web requests.")
     parser.add_argument("query", nargs="+", help="Song title and artist to search for")
     args = parser.parse_args()
@@ -32,12 +40,20 @@ def main():
     query = " ".join(args.query)
 
     try:
+        imports_started_at = time.perf_counter()
+        from ytmusicapi import YTMusic
+        emit_phase("imports-complete", imports_started_at)
+        client_started_at = time.perf_counter()
         ytm = YTMusic()
+        emit_phase("client-ready", client_started_at)
+        network_started_at = time.perf_counter()
         results = ytm.search(query, filter="songs", limit=25)
+        emit_phase("network-complete", network_started_at)
     except Exception as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
 
+    mapping_started_at = time.perf_counter()
     items = []
     for item in results[:25]:
         video_id = item.get("videoId")
@@ -56,6 +72,7 @@ def main():
             "lyrics": "",
         })
 
+    emit_phase("response-ready", mapping_started_at)
     print(json.dumps(items))
     return 0
 

@@ -21,7 +21,127 @@ const state = {
   volume: 0.8,
   lyricsRequestToken: null,
   playbackRequestToken: 0,
+  playbackMetricsCleanup: null,
+  lastEndedAt: null,
+  activePlaybackRequestId: null,
+  backgroundRequestIds: new Set(),
+  playbackPreparationActive: false,
+  recommendationsPending: false,
 };
+
+let performanceRequestSequence = 0;
+
+function performanceNow() {
+  return window.performance?.now?.() ?? Date.now();
+}
+
+function createPerformanceRequestId(kind) {
+  performanceRequestSequence += 1;
+  return `${kind}-${Date.now()}-${performanceRequestSequence}`;
+}
+
+function emitPerformanceMetric(metric) {
+  const event = {
+    timestamp: new Date().toISOString(),
+    ...metric,
+  };
+  console.info('[seyn-performance]', JSON.stringify(event));
+  window.electronAPI?.emitPerformanceMetric?.(metric);
+}
+
+function validateRemotePlaybackSource(source) {
+  if (!source || source.type !== 'http-stream' || source.providerId !== 'ytdl') {
+    return { valid: false, reason: 'unsupported-source' };
+  }
+  try {
+    const parsed = new URL(source.url);
+    const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    const allowedHost = hostname === 'googlevideo.com' || hostname.endsWith('.googlevideo.com');
+    if (parsed.protocol !== 'https:') return { valid: false, reason: 'insecure-url' };
+    if (!allowedHost) return { valid: false, reason: 'origin-not-allowed' };
+    return { valid: true };
+  } catch (error) {
+    return { valid: false, reason: 'invalid-url' };
+  }
+}
+
+const { classifyPlaybackError, shouldRetrySource } = window.SeynPlaybackPolicy;
+
+function logPlaybackError(requestId, category, error) {
+  emitPerformanceMetric({
+    requestId,
+    operation: 'playback-error',
+    phase: category,
+    errorCode: String(error?.code || category).slice(0, 64),
+  });
+}
+
+function installPlaybackMetrics(requestId, selectedAt, source) {
+  state.playbackMetricsCleanup?.();
+  const listeners = [];
+  let bufferingStartedAt = null;
+  const addOnce = (eventName, phase) => {
+    const handler = () => emitPerformanceMetric({
+      requestId,
+      operation: 'playback-startup',
+      phase,
+      source,
+      durationMs: performanceNow() - selectedAt,
+    });
+    els.player.addEventListener(eventName, handler, { once: true });
+    listeners.push([eventName, handler]);
+  };
+  addOnce('loadedmetadata', 'audio-ready');
+  addOnce('canplay', 'can-play');
+  addOnce('playing', 'playing');
+  const waitingHandler = () => {
+    bufferingStartedAt ??= performanceNow();
+    emitPerformanceMetric({
+      requestId,
+      operation: 'buffering',
+      phase: 'waiting',
+      source,
+      positionSeconds: Number.isFinite(els.player.currentTime) ? els.player.currentTime : 0,
+    });
+  };
+  const playingRecoveryHandler = () => {
+    if (bufferingStartedAt === null) return;
+    emitPerformanceMetric({
+      requestId,
+      operation: 'buffering',
+      phase: 'recovered',
+      source,
+      durationMs: performanceNow() - bufferingStartedAt,
+    });
+    bufferingStartedAt = null;
+  };
+  const eventMetrics = [
+    ['stalled', 'stalled'],
+    ['seeking', 'seeking'],
+    ['seeked', 'seeked'],
+    ['ended', 'ended'],
+    ['error', 'error'],
+  ];
+  eventMetrics.forEach(([eventName, phase]) => {
+    const handler = () => emitPerformanceMetric({
+      requestId,
+      operation: 'playback-lifecycle',
+      phase,
+      source,
+      positionSeconds: Number.isFinite(els.player.currentTime) ? els.player.currentTime : undefined,
+    });
+    els.player.addEventListener(eventName, handler);
+    listeners.push([eventName, handler]);
+  });
+  els.player.addEventListener('waiting', waitingHandler);
+  els.player.addEventListener('playing', playingRecoveryHandler);
+  listeners.push(['waiting', waitingHandler]);
+  listeners.push(['playing', playingRecoveryHandler]);
+  state.playbackMetricsCleanup = () => {
+    listeners.forEach(([eventName, handler]) => els.player.removeEventListener(eventName, handler));
+    state.playbackMetricsCleanup = null;
+  };
+}
 
 const els = {
   searchInput: document.getElementById('searchInput'),
@@ -433,7 +553,6 @@ function renderPlaylists() {
 function removeHistorySong(song) {
   state.history = state.history.filter((item) => songKey(item) !== songKey(song));
   window.electronAPI.setSettings({ history: state.history });
-  if (song.videoId) window.electronAPI.deleteCacheFile(song.videoId);
   renderHistory();
   renderHomeRecommendations();
 }
@@ -621,14 +740,21 @@ function buildSimilarQuery(song) {
   return [title, artist].filter(Boolean).join(' ');
 }
 
-async function fetchLyricsForSong(song) {
+async function fetchLyricsForSong(song, requestId = createPerformanceRequestId('lyrics')) {
   if (!song || !song.videoId || song.source !== 'youtube-music') {
     return;
   }
   const token = `${song.videoId}:${Date.now()}`;
   state.lyricsRequestToken = token;
+  const startedAt = performanceNow();
   try {
-    const lyricsResult = await window.electronAPI.getLyrics(song.videoId, song.source);
+    const lyricsResult = await window.electronAPI.getLyrics(song.videoId, song.source, requestId);
+    emitPerformanceMetric({
+      requestId,
+      operation: 'metadata-lyrics',
+      phase: 'completed',
+      durationMs: performanceNow() - startedAt,
+    });
     if (state.lyricsRequestToken !== token) return;
     const result = typeof lyricsResult === 'string' ? { lyrics: lyricsResult, lines: [] } : (lyricsResult || {});
     const finalLyrics = String(result.lyrics || '').trim();
@@ -638,6 +764,12 @@ async function fetchLyricsForSong(song) {
       updateDetail(song);
     }
   } catch (error) {
+    emitPerformanceMetric({
+      requestId,
+      operation: 'metadata-lyrics',
+      phase: 'error',
+      durationMs: performanceNow() - startedAt,
+    });
     if (state.lyricsRequestToken !== token) return;
     song.lyrics = 'No lyrics available';
     if (state.currentSong && songKey(state.currentSong) === songKey(song)) {
@@ -653,8 +785,18 @@ async function fetchSimilarSongsForSong(song) {
     renderHomeRecommendations();
     return;
   }
+  const requestId = createPerformanceRequestId('similar');
+  state.backgroundRequestIds.add(requestId);
+  const startedAt = performanceNow();
   try {
-    const results = await window.electronAPI.searchYouTube(query, 'youtube-music');
+    const results = await window.electronAPI.searchYouTube(query, 'youtube-music', requestId);
+    emitPerformanceMetric({
+      requestId,
+      operation: 'metadata-similar',
+      phase: 'completed',
+      durationMs: performanceNow() - startedAt,
+      resultCount: results?.length || 0,
+    });
     const mapped = (results || []).map((item) => ({
       id: item.videoId || item.id,
       title: item.title,
@@ -669,8 +811,16 @@ async function fetchSimilarSongsForSong(song) {
     state.recommendations = state.similarSongs;
     renderHomeRecommendations();
   } catch (error) {
+    emitPerformanceMetric({
+      requestId,
+      operation: 'metadata-similar',
+      phase: 'error',
+      durationMs: performanceNow() - startedAt,
+    });
     state.similarSongs = [];
     renderHomeRecommendations();
+  } finally {
+    state.backgroundRequestIds.delete(requestId);
   }
 }
 
@@ -688,6 +838,10 @@ function mapRecommendationResults(results) {
 }
 
 async function refreshRecommendations() {
+  if (state.playbackPreparationActive) {
+    state.recommendationsPending = true;
+    return;
+  }
   const profileSongs = [...state.history, ...state.likedSongs, ...state.liked
     .map((id) => [...state.songs, ...state.videos].find((song) => songKey(song) === id))]
     .filter(Boolean);
@@ -704,20 +858,72 @@ async function refreshRecommendations() {
   const queries = profileArtists.length > 0
     ? [`${profileArtists[0]} songs`, `${profileArtists[0]} similar artists`, ...explorationQueries]
     : explorationQueries;
+  const requestId = createPerformanceRequestId('recommendations');
+  state.backgroundRequestIds.add(requestId);
+  const startedAt = performanceNow();
   try {
-    const batches = await Promise.all(queries.map((query) => window.electronAPI.searchYouTube(query, 'youtube-music')));
+    const batches = await Promise.all(queries.map((query) => window.electronAPI.searchYouTube(query, 'youtube-music', requestId)));
+    emitPerformanceMetric({
+      requestId,
+      operation: 'metadata-recommendations',
+      phase: 'completed',
+      durationMs: performanceNow() - startedAt,
+      requestCount: queries.length,
+    });
     const excluded = new Set(state.currentSong ? [songKey(state.currentSong)] : []);
     state.recommendations = dedupeSongs(batches.flatMap(mapRecommendationResults), excluded).slice(0, 24);
     renderHomeRecommendations();
   } catch (error) {
+    emitPerformanceMetric({
+      requestId,
+      operation: 'metadata-recommendations',
+      phase: 'error',
+      durationMs: performanceNow() - startedAt,
+      requestCount: queries.length,
+    });
     state.recommendations = [];
     renderHomeRecommendations();
+  } finally {
+    state.backgroundRequestIds.delete(requestId);
   }
+}
+
+function finishPlaybackPreparation() {
+  state.playbackPreparationActive = false;
+  if (!state.recommendationsPending) return;
+  state.recommendationsPending = false;
+  refreshRecommendations();
+}
+
+function startSongBackgroundWork(song, requestId) {
+  fetchLyricsForSong(song, requestId);
+  fetchSimilarSongsForSong(song);
 }
 
 function playSong(song, playbackList = null) {
   if (!song) return;
   const requestToken = ++state.playbackRequestToken;
+  const requestId = createPerformanceRequestId('playback');
+  if (state.activePlaybackRequestId) {
+    window.electronAPI.cancelRequest(state.activePlaybackRequestId);
+  }
+  state.backgroundRequestIds.forEach((backgroundRequestId) => window.electronAPI.cancelRequest(backgroundRequestId));
+  state.backgroundRequestIds.clear();
+  state.activePlaybackRequestId = requestId;
+  const selectedAt = performanceNow();
+  const source = song.source === 'local' ? 'local' : 'online';
+  state.playbackPreparationActive = source === 'online';
+  const transitionLatencyMs = state.lastEndedAt === null ? null : performanceNow() - state.lastEndedAt;
+  state.lastEndedAt = null;
+  emitPerformanceMetric({
+    requestId,
+    operation: 'playback-selection',
+    phase: 'selected',
+    source,
+    videoId: song.videoId || undefined,
+    transitionLatencyMs,
+  });
+  installPlaybackMetrics(requestId, selectedAt, source);
   els.player.pause();
   els.player.removeAttribute('src');
   els.player.load();
@@ -736,39 +942,147 @@ function playSong(song, playbackList = null) {
   updateDetail(song);
   renderAll();
   pushHistory(song);
-  fetchLyricsForSong(song);
-  fetchSimilarSongsForSong(song);
-
   if (song.source === 'youtube' || song.source === 'youtube-music') {
-    window.electronAPI.downloadAudio(song)
-      .then((filePath) => {
-        if (requestToken !== state.playbackRequestToken || state.currentSong !== song) return;
-        if (!filePath) {
-          els.nowTitle.textContent = 'Download failed';
-          return;
-        }
-        els.player.src = filePath;
-        els.player.volume = state.volume;
-        return els.player.play().then(() => {
-          if (requestToken !== state.playbackRequestToken) return;
-          state.playing = true;
-          setPlaybackButtonState(true);
-        });
-      })
-      .catch(() => {
+    const preparationStartedAt = performanceNow();
+    let recoveryAttempts = 0;
+    let activePlaybackSource = 'direct-stream';
+    const failPlayback = (error, context = {}) => {
+      const category = classifyPlaybackError(error, context);
+      if (category === 'cancelled') return;
+      finishPlaybackPreparation();
+      logPlaybackError(requestId, category, error);
+      console.error('[playback] media preparation failed', { requestId, videoId: song.videoId, category });
+      if (requestToken === state.playbackRequestToken && state.currentSong === song) {
+        els.nowTitle.textContent = category[0].toUpperCase() + category.slice(1);
+      }
+    };
+    const startResolvedSource = (sourceResult) => {
+      if (!sourceResult?.url) return window.electronAPI.downloadAudio({ ...song, requestId })
+        .then((filePath) => ({ filePath, playbackSource: 'completed-file' }));
+      const validation = validateRemotePlaybackSource(sourceResult);
+      if (!validation.valid) {
+        const error = new Error(`Playback source rejected: ${validation.reason}`);
+        error.code = 'unsupported-source';
+        throw error;
+      }
+      return Promise.resolve({ filePath: sourceResult.url, playbackSource: 'direct-stream' });
+    };
+    let assignAndPlay;
+    const recoverOrFail = (error, context = {}) => {
+      if (requestToken !== state.playbackRequestToken || state.currentSong !== song) return Promise.resolve();
+      if (shouldRetrySource({
+        requestToken,
+        currentToken: state.playbackRequestToken,
+        sourceType: activePlaybackSource,
+        attempts: recoveryAttempts,
+      })) {
+        recoveryAttempts += 1;
+        const position = Number.isFinite(els.player.currentTime) ? els.player.currentTime : 0;
+        emitPerformanceMetric({ requestId, operation: 'playback-recovery', phase: 'retry', attempt: recoveryAttempts });
+        return window.electronAPI.resolvePlaybackSource({ ...song, requestId })
+          .then((retrySource) => {
+            if (!retrySource?.url) {
+              const retryError = new Error('Playback source expired or unavailable');
+              retryError.code = 'source-expired';
+              throw retryError;
+            }
+            const validation = validateRemotePlaybackSource(retrySource);
+            if (!validation.valid) {
+              const retryError = new Error(`Playback source rejected: ${validation.reason}`);
+              retryError.code = 'unsupported-source';
+              throw retryError;
+            }
+            return assignAndPlay({ filePath: retrySource.url, playbackSource: 'direct-stream' }, position);
+          })
+          .catch((retryError) => failPlayback(retryError, { sourceType: 'direct-stream', mediaError: true }));
+      }
+      failPlayback(error, { sourceType: activePlaybackSource, ...context });
+      return Promise.resolve();
+    };
+    assignAndPlay = ({ filePath, playbackSource }, resumePosition = 0) => {
+      if (requestToken !== state.playbackRequestToken || state.currentSong !== song) return Promise.resolve();
+      if (!filePath) {
+        const error = new Error('No playable media was returned');
+        error.code = 'track-unavailable';
+        failPlayback(error);
+        return Promise.resolve();
+      }
+      activePlaybackSource = playbackSource;
+      emitPerformanceMetric({
+        requestId,
+        operation: 'media-preparation-ipc',
+        phase: 'completed',
+        source,
+        playbackSource,
+        durationMs: performanceNow() - preparationStartedAt,
+      });
+      emitPerformanceMetric({
+        requestId,
+        operation: 'playback-lifecycle',
+        phase: 'source-assigned',
+        source,
+        playbackSource,
+      });
+      els.player.src = filePath;
+      els.player.volume = state.volume;
+      let failureHandled = false;
+      const handleMediaError = () => {
+        if (failureHandled) return;
+        failureHandled = true;
+        void recoverOrFail(new Error('Audio source became unavailable'), { mediaError: true });
+      };
+      els.player.addEventListener('error', handleMediaError, { once: true });
+      if (resumePosition > 0) {
+        const restorePosition = () => {
+          if (requestToken === state.playbackRequestToken && Number.isFinite(resumePosition)) {
+            try { els.player.currentTime = resumePosition; } catch (error) { /* metadata may not be ready */ }
+          }
+        };
+        els.player.addEventListener('loadedmetadata', restorePosition, { once: true });
+      }
+      return els.player.play().then(() => {
+        els.player.removeEventListener('error', handleMediaError);
         if (requestToken !== state.playbackRequestToken) return;
-        els.nowTitle.textContent = 'Download failed';
+        state.playing = true;
+        setPlaybackButtonState(true);
+        finishPlaybackPreparation();
+        startSongBackgroundWork(song, requestId);
+      }).catch((error) => {
+        els.player.removeEventListener('error', handleMediaError);
+        if (failureHandled) return undefined;
+        failureHandled = true;
+        return recoverOrFail(error, { mediaError: true });
+      });
+    };
+    window.electronAPI.resolvePlaybackSource({ ...song, requestId })
+      .then(startResolvedSource)
+      .then(assignAndPlay)
+      .catch((error) => {
+        if (requestToken !== state.playbackRequestToken || state.currentSong !== song) return;
+        failPlayback(error);
       });
   } else {
     els.player.src = toUrl(song.path);
+    emitPerformanceMetric({
+      requestId,
+      operation: 'media-preparation-ipc',
+      phase: 'completed',
+      source,
+      durationMs: performanceNow() - selectedAt,
+    });
     els.player.volume = state.volume;
     els.player.play().then(() => {
       if (requestToken !== state.playbackRequestToken) return;
       state.playing = true;
       setPlaybackButtonState(true);
-    }).catch(() => {
+      finishPlaybackPreparation();
+      startSongBackgroundWork(song, requestId);
+    }).catch((error) => {
+      finishPlaybackPreparation();
       if (requestToken !== state.playbackRequestToken) return;
-      els.nowTitle.textContent = 'Playback failed';
+      const category = classifyPlaybackError(error, { mediaError: true });
+      logPlaybackError(requestId, category, error);
+      els.nowTitle.textContent = category[0].toUpperCase() + category.slice(1);
     });
   }
 
@@ -785,12 +1099,21 @@ async function performSearch(query) {
   state.activeSource = source;
   setView(targetView);
   els.searchStatus.textContent = 'Searching...';
+  const requestId = createPerformanceRequestId('search');
+  const startedAt = performanceNow();
 
   try {
     const [songResults, videoResults] = await Promise.all([
-      window.electronAPI.searchYouTube(q, 'youtube-music'),
-      window.electronAPI.searchYouTube(q, 'youtube'),
+      window.electronAPI.searchYouTube(q, 'youtube-music', requestId),
+      window.electronAPI.searchYouTube(q, 'youtube', requestId),
     ]);
+    emitPerformanceMetric({
+      requestId,
+      operation: 'metadata-search',
+      phase: 'completed',
+      durationMs: performanceNow() - startedAt,
+      resultCount: (songResults?.length || 0) + (videoResults?.length || 0),
+    });
     const mapResults = (results, resultSource) => dedupeSongs((results || []).map((item) => ({
       id: item.videoId || item.id,
       title: item.title,
@@ -814,6 +1137,12 @@ async function performSearch(query) {
 
     els.searchStatus.textContent = `${mappedSongs.length} songs • ${mappedVideos.length} videos`;
   } catch (error) {
+    emitPerformanceMetric({
+      requestId,
+      operation: 'metadata-search',
+      phase: 'error',
+      durationMs: performanceNow() - startedAt,
+    });
     console.error(error);
     els.searchStatus.textContent = 'Search failed';
   }
@@ -851,7 +1180,14 @@ async function refreshCacheInfo() {
 
 async function clearCache() {
   try {
-    const result = await window.electronAPI.clearCache();
+    const protectedVideoIds = [
+      state.currentSong,
+      ...state.likedSongs,
+      ...state.playlists.flatMap((playlist) => playlist.songs || []),
+    ]
+      .map((song) => song?.videoId)
+      .filter(Boolean);
+    const result = await window.electronAPI.clearCache([...new Set(protectedVideoIds)]);
     els.cacheInfo.textContent = `${result.removed || 0} files removed`;
   } catch (error) {
     els.cacheInfo.textContent = 'Clear cache failed';
@@ -963,6 +1299,7 @@ function bindControls() {
   });
 
   els.player.addEventListener('ended', () => {
+    state.lastEndedAt = performanceNow();
     nextTrack();
   });
 

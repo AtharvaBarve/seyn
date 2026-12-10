@@ -2,10 +2,15 @@ const { app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { performance } = require('perf_hooks');
 const ytSearch = require('yt-search');
-const ytdl = require('@distube/ytdl-core');
-const ffmpeg = require('fluent-ffmpeg');
 const { CACHE_DIR_NAME } = require('../../shared/constants');
+const { resolveExecutable } = require('./runtimeService');
+const { createProviderRegistry } = require('../providers/providerRegistry');
+const { createProviderHealthService } = require('../providers/providerHealthService');
+const { createYtdlProvider } = require('../providers/ytdlProvider');
+const { createYtDlpProvider } = require('../providers/ytdlpProvider');
+const { validatePlaybackSource } = require('../providers/playbackSourceValidation');
 
 const CACHE_DIR = path.join(app.getPath('userData'), CACHE_DIR_NAME);
 
@@ -15,6 +20,33 @@ const PYTHON_RUNTIME_DIR = path.join(
     : path.join(__dirname, '..', '..', '..'),
   'python-runtime'
 );
+
+function emitPerformanceMetric(metric) {
+  console.info('[seyn-performance]', JSON.stringify({
+    timestamp: new Date().toISOString(),
+    ...metric,
+  }));
+}
+
+function redactErrorMessage(message) {
+  return String(message || '').replace(/https?:\/\/[^\s)]+/gi, '[redacted-url]');
+}
+
+const providerHealth = createProviderHealthService();
+const providerRegistry = createProviderRegistry({
+  providers: [
+    createYtdlProvider({ resolveExecutable, emitMetric: emitPerformanceMetric }),
+    createYtDlpProvider({ resolveExecutable, emitMetric: emitPerformanceMetric }),
+  ],
+  health: providerHealth,
+  timeoutMs: 20_000,
+  onMetric: emitPerformanceMetric,
+});
+
+const activeDownloads = new Map();
+const activePlaybackSources = new Map();
+const requestEntries = new Map();
+const activePythonProcesses = new Map();
 
 function ensureCacheDir() {
   if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
@@ -27,7 +59,57 @@ function formatQuery(query, source = 'youtube-music') {
   return source === 'youtube' ? trimmed : `${trimmed} song`;
 }
 
-function spawnYtMusicSearch(term) {
+async function spawnPython(scriptPath, args, requestId = '') {
+  const startupStartedAt = performance.now();
+  const pythonExecutable = await resolveExecutable('python');
+  const child = spawn(pythonExecutable, [scriptPath, ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    env: {
+      ...process.env,
+      PYTHONPATH: PYTHON_RUNTIME_DIR,
+    },
+  });
+  if (requestId) {
+    if (!activePythonProcesses.has(requestId)) activePythonProcesses.set(requestId, new Set());
+    activePythonProcesses.get(requestId).add(child);
+    const removeChild = () => {
+      const processes = activePythonProcesses.get(requestId);
+      processes?.delete(child);
+      if (processes?.size === 0) activePythonProcesses.delete(requestId);
+    };
+    child.once('close', removeChild);
+    child.once('error', removeChild);
+  }
+  child.once('spawn', () => emitPerformanceMetric({
+    requestId,
+    operation: 'python-process',
+    phase: 'spawned',
+    durationMs: performance.now() - startupStartedAt,
+    executable: path.basename(pythonExecutable),
+  }));
+  return child;
+}
+
+function handlePythonDiagnostic(chunk, requestId) {
+  String(chunk).split(/\r?\n/).forEach((line) => {
+    const prefix = '[seyn-python] ';
+    if (!line.startsWith(prefix)) return;
+    try {
+      const diagnostic = JSON.parse(line.slice(prefix.length));
+      emitPerformanceMetric({
+        requestId,
+        operation: 'python',
+        phase: diagnostic.phase || 'unknown',
+        durationMs: Number.isFinite(diagnostic.elapsedMs) ? diagnostic.elapsedMs : undefined,
+      });
+    } catch (error) {
+      // Diagnostic output must never interfere with the provider response.
+    }
+  });
+}
+
+function spawnYtMusicSearch(term, requestId = '') {
   const scriptRoot = app.isPackaged
     ? path.join(process.resourcesPath, 'scripts')
     : path.join(__dirname, '..', '..', '..', 'scripts');
@@ -35,44 +117,45 @@ function spawnYtMusicSearch(term) {
   const scriptPath = path.join(scriptRoot, 'ytmusic_search.py');
 
   return new Promise((resolve, reject) => {
-    const child = spawn('python3', [scriptPath, term], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        PYTHONPATH: PYTHON_RUNTIME_DIR,
-      },
-    });
+    spawnPython(scriptPath, [term], requestId).then((child) => {
+      let stdout = '';
+      let stderr = '';
 
-    let stdout = '';
-    let stderr = '';
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk.toString();
+      });
 
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk.toString();
-    });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk.toString();
+        handlePythonDiagnostic(chunk, requestId);
+      });
 
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk.toString();
-    });
+      child.on('close', (code) => {
+        if (code !== 0) {
+          reject(new Error(stderr.trim() || 'ytmusic search failed'));
+          return;
+        }
 
-    child.on('close', (code) => {
-      if (code !== 0) {
-        reject(new Error(stderr.trim() || 'ytmusic search failed'));
-        return;
-      }
+        try {
+          const parsed = JSON.parse(stdout.trim() || '[]');
+          emitPerformanceMetric({
+            requestId,
+            operation: 'metadata-search',
+            phase: 'completed',
+            resultCount: Array.isArray(parsed) ? parsed.length : 0,
+          });
+          resolve(Array.isArray(parsed) ? parsed : []);
+        } catch (error) {
+          reject(new Error('Unable to parse YT Music search response'));
+        }
+      });
 
-      try {
-        const parsed = JSON.parse(stdout.trim() || '[]');
-        resolve(Array.isArray(parsed) ? parsed : []);
-      } catch (error) {
-        reject(new Error('Unable to parse YT Music search response'));
-      }
-    });
-
-    child.on('error', (error) => reject(error));
+      child.on('error', (error) => reject(error));
+    }).catch(reject);
   });
 }
 
-function spawnYtMusicLyrics(videoId) {
+function spawnYtMusicLyrics(videoId, requestId = '') {
   const scriptRoot = app.isPackaged
     ? path.join(process.resourcesPath, 'scripts')
     : path.join(__dirname, '..', '..', '..', 'scripts');
@@ -80,54 +163,49 @@ function spawnYtMusicLyrics(videoId) {
   const scriptPath = path.join(scriptRoot, 'ytmusic_lyrics.py');
 
   return new Promise((resolve, reject) => {
-    const child = spawn('python3', [scriptPath, videoId], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        PYTHONPATH: PYTHON_RUNTIME_DIR,
-      },
-    });
+    spawnPython(scriptPath, [videoId], requestId).then((child) => {
+      let stdout = '';
+      let stderr = '';
 
-    let stdout = '';
-    let stderr = '';
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk.toString();
+      });
 
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk.toString();
-    });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk.toString();
+        handlePythonDiagnostic(chunk, requestId);
+      });
 
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk.toString();
-    });
+      child.on('close', (code) => {
+        if (code !== 0) {
+          reject(new Error(stderr.trim() || 'ytmusic lyrics failed'));
+          return;
+        }
 
-    child.on('close', (code) => {
-      if (code !== 0) {
-        reject(new Error(stderr.trim() || 'ytmusic lyrics failed'));
-        return;
-      }
+        try {
+          const parsed = JSON.parse(stdout.trim() || '{}');
 
-      try {
-        const parsed = JSON.parse(stdout.trim() || '{}');
+          resolve({
+            lyrics: typeof parsed.lyrics === 'string' ? parsed.lyrics : '',
+            lines: Array.isArray(parsed.lines) ? parsed.lines : [],
+          });
+        } catch (error) {
+          reject(new Error('Unable to parse YT Music lyrics response'));
+        }
+      });
 
-        resolve({
-          lyrics: typeof parsed.lyrics === 'string' ? parsed.lyrics : '',
-          lines: Array.isArray(parsed.lines) ? parsed.lines : [],
-        });
-      } catch (error) {
-        reject(new Error('Unable to parse YT Music lyrics response'));
-      }
-    });
-
-    child.on('error', (error) => reject(error));
+      child.on('error', (error) => reject(error));
+    }).catch(reject);
   });
 }
 
-async function searchYoutube(query, source = 'youtube-music') {
+async function searchYoutube(query, source = 'youtube-music', requestId = '') {
   const term = formatQuery(query, source);
   if (!term) return [];
 
   if (source === 'youtube-music') {
     try {
-      const results = await spawnYtMusicSearch(term);
+      const results = await spawnYtMusicSearch(term, requestId);
       return results.map((item) => ({
         id: item.videoId || item.id,
         title: item.title,
@@ -165,10 +243,10 @@ async function searchYoutube(query, source = 'youtube-music') {
   }
 }
 
-async function getLyricsFromVideo(videoId, source = 'youtube-music') {
+async function getLyricsFromVideo(videoId, source = 'youtube-music', requestId = '') {
   if (!videoId || source !== 'youtube-music') return { lyrics: '', lines: [] };
   try {
-    return await spawnYtMusicLyrics(videoId);
+    return await spawnYtMusicLyrics(videoId, requestId);
   } catch (error) {
     console.error('[getLyricsFromVideo]', error);
     return { lyrics: '', lines: [] };
@@ -207,70 +285,201 @@ function downloadThumbnail(url, outputPath) {
   });
 }
 
-async function downloadAudio(video) {
-  if (!video || !video.videoId) return null;
-  const filePath = audioPathById(video.videoId);
-  if (fs.existsSync(filePath) && fs.statSync(filePath).size > 0) return filePath;
+function createDownloadEntry(video, filePath) {
+  const controller = new AbortController();
+  const request = {
+    requestId: video.requestId || `media-${video.videoId}-${Date.now()}`,
+    videoId: video.videoId,
+    videoUrl: `https://www.youtube.com/watch?v=${video.videoId}`,
+    filePath,
+    signal: controller.signal,
+    abort: () => controller.abort(),
+  };
+  const entry = {
+    controller,
+    consumers: new Set(),
+    settled: false,
+    promise: null,
+  };
 
-  const videoUrl = `https://www.youtube.com/watch?v=${video.videoId}`;
-  try {
-    await new Promise((resolve, reject) => {
-      const stream = ytdl(videoUrl, { quality: 'highestaudio', filter: 'audioonly' });
-      ffmpeg(stream)
-        .audioBitrate(128)
-        .format('mp3')
-        .on('end', resolve)
-        .on('error', reject)
-        .save(filePath);
+  entry.promise = providerRegistry.prepare(request)
+    .then((preparedPath) => {
+      if (video.thumbnail) {
+        void downloadThumbnail(video.thumbnail, thumbPathById(video.videoId));
+      }
+      emitPerformanceMetric({
+        requestId: request.requestId,
+        operation: 'media-preparation',
+        phase: 'completed',
+        videoId: video.videoId,
+        source: 'provider',
+      });
+      return preparedPath;
+    })
+    .catch((error) => {
+      console.error('[media-preparation]', {
+        videoId: video.videoId,
+        code: error.code || 'unknown',
+        providerId: error.providerId || '',
+        message: redactErrorMessage(error.message || String(error)),
+        causes: Array.isArray(error.cause)
+          ? error.cause.map((cause) => ({ providerId: cause.providerId, code: cause.code, message: redactErrorMessage(cause.message) }))
+          : undefined,
+      });
+      emitPerformanceMetric({
+        requestId: request.requestId,
+        operation: 'media-preparation',
+        phase: 'error',
+        videoId: video.videoId,
+        errorCode: error.code || 'unknown',
+      });
+      throw error;
+    })
+    .finally(() => {
+      entry.settled = true;
+      if (activeDownloads.get(video.videoId) === entry) activeDownloads.delete(video.videoId);
     });
 
-    if (video.thumbnail) {
-      await downloadThumbnail(video.thumbnail, thumbPathById(video.videoId));
+  return entry;
+}
+
+function cancelDownload(requestId) {
+  const entry = requestEntries.get(requestId);
+  if (!entry) return false;
+  requestEntries.delete(requestId);
+  entry.consumers.delete(requestId);
+  if (!entry.settled && entry.consumers.size === 0) entry.controller.abort();
+  emitPerformanceMetric({ requestId, operation: 'media-preparation', phase: 'cancelled' });
+  return true;
+}
+
+function cancelRequest(requestId) {
+  let cancelled = cancelDownload(requestId);
+  const processes = activePythonProcesses.get(requestId);
+  if (processes) {
+    for (const child of processes) {
+      child.kill('SIGTERM');
+      cancelled = true;
     }
-    return filePath;
-  } catch (error) {
-    try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch (cleanupError) { /* best effort */ }
-    try {
-      const fallbackFile = filePath.replace(/\.mp3$/, '.tmp.mp3');
-      const args = [
-        '--no-playlist',
-        '--no-warnings',
-        '--extractor-args', 'youtube:player_client=android',
-        '--extract-audio',
-        '--audio-format', 'mp3',
-        '--audio-quality', '0',
-        '--output', fallbackFile,
-        videoUrl,
-      ];
-      await new Promise((resolve, reject) => {
-        const child = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-        let stderr = '';
-        child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
-        child.on('error', () => reject(new Error('yt-dlp not available')));
-        child.on('close', (code) => {
-          if (code === 0 && fs.existsSync(fallbackFile)) {
-            fs.renameSync(fallbackFile, filePath);
-            resolve();
-          } else {
-            try { if (fs.existsSync(fallbackFile)) fs.unlinkSync(fallbackFile); } catch (cleanupError) { /* best effort */ }
-            reject(new Error(stderr.trim() || 'yt-dlp failed'));
-          }
-        });
-      });
-      if (video.thumbnail) await downloadThumbnail(video.thumbnail, thumbPathById(video.videoId));
-      return filePath;
-    } catch (fallbackError) {
-      console.error('[downloadAudio fallback error]', fallbackError);
-      return null;
-    }
+    activePythonProcesses.delete(requestId);
   }
+  return cancelled;
+}
+
+function resolvePlaybackSource(video) {
+  if (!video?.videoId) return null;
+  const requestId = video.requestId || `source-${video.videoId}-${Date.now()}`;
+  const existing = activePlaybackSources.get(video.videoId);
+  if (existing) {
+    existing.consumers.add(requestId);
+    requestEntries.set(requestId, existing);
+    return existing.promise.finally(() => {
+      requestEntries.delete(requestId);
+      existing.consumers.delete(requestId);
+    });
+  }
+
+  const controller = new AbortController();
+  const request = {
+    requestId,
+    videoId: video.videoId,
+    videoUrl: `https://www.youtube.com/watch?v=${video.videoId}`,
+    signal: controller.signal,
+    abort: () => controller.abort(),
+  };
+  const entry = { controller, consumers: new Set([requestId]), settled: false, promise: null };
+  entry.promise = providerRegistry.resolveSource(request)
+    .then((source) => {
+      // The registry returns the provider id with the source; validate the
+      // origin again at the process boundary before exposing it to Chromium.
+      const validatedSource = validatePlaybackSource(source, { directStream: source.providerId === 'ytdl' });
+      emitPerformanceMetric({
+        requestId,
+        operation: 'media-source-resolution',
+        phase: 'completed',
+        videoId: video.videoId,
+        sourceType: validatedSource.type,
+      });
+      return validatedSource;
+    })
+    .catch((error) => {
+      if (error?.code !== 'cancelled') {
+        console.warn('[media-source-resolution]', {
+          videoId: video.videoId,
+          code: error?.code || 'unknown',
+          message: redactErrorMessage(error?.message || String(error)),
+        });
+      }
+      emitPerformanceMetric({
+        requestId,
+        operation: 'media-source-resolution',
+        phase: error?.code === 'cancelled' ? 'cancelled' : 'error',
+        videoId: video.videoId,
+        errorCode: error?.code || 'unknown',
+      });
+      if (error?.code === 'cancelled') throw error;
+      return null;
+    })
+    .finally(() => {
+      entry.settled = true;
+      if (activePlaybackSources.get(video.videoId) === entry) activePlaybackSources.delete(video.videoId);
+    });
+  activePlaybackSources.set(video.videoId, entry);
+  requestEntries.set(requestId, entry);
+  return entry.promise.finally(() => {
+    requestEntries.delete(requestId);
+    entry.consumers.delete(requestId);
+  });
+}
+
+function downloadAudio(video) {
+  if (!video || !video.videoId) return null;
+  const requestId = video.requestId || '';
+  const preparationStartedAt = performance.now();
+  const cacheLookupStartedAt = performance.now();
+  const filePath = audioPathById(video.videoId);
+  const cacheHit = fs.existsSync(filePath) && fs.statSync(filePath).size > 0;
+  emitPerformanceMetric({
+    requestId,
+    operation: 'cache-lookup',
+    phase: cacheHit ? 'hit' : 'miss',
+    videoId: video.videoId,
+    durationMs: performance.now() - cacheLookupStartedAt,
+  });
+  if (cacheHit) {
+    emitPerformanceMetric({
+      requestId,
+      operation: 'media-preparation',
+      phase: 'completed',
+      videoId: video.videoId,
+      source: 'cache',
+      durationMs: performance.now() - preparationStartedAt,
+    });
+    return filePath;
+  }
+
+  const consumerId = requestId || `consumer-${video.videoId}-${Date.now()}-${Math.random()}`;
+  let entry = activeDownloads.get(video.videoId);
+  if (!entry) {
+    entry = createDownloadEntry(video, filePath);
+    activeDownloads.set(video.videoId, entry);
+  }
+  entry.consumers.add(consumerId);
+  requestEntries.set(consumerId, entry);
+  return entry.promise.finally(() => {
+    requestEntries.delete(consumerId);
+    entry.consumers.delete(consumerId);
+  });
 }
 
 module.exports = {
   ensureCacheDir,
   searchYoutube,
   getLyricsFromVideo,
+  resolvePlaybackSource,
   downloadAudio,
+  cancelDownload,
+  cancelRequest,
   CACHE_DIR,
   thumbPathById,
   audioPathById,

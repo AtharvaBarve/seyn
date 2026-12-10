@@ -9,10 +9,12 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "test": "node --test",
+    "check": "node --check main.js && node --check preload.js && node --check renderer.js",
     "build": "electron-builder"
   },
   "dependencies": {
-    "@distube/ytdl-core": "^4.16.12",
+    "@distube/ytdl-core": "^5.2.2",
     "fluent-ffmpeg": "^2.1.3",
     "yt-search": "^2.13.1"
   },
@@ -28,6 +30,11 @@
       "!**/.git{,/**/*}",
       "!**/.venv{,/**/*}",
       "!**/build{,/**/*}",
+      "!scripts{,/**/*}",
+      "!python-runtime{,/**/*}",
+      "!test{,/**/*}",
+      "!docs{,/**/*}",
+      "!.github{,/**/*}",
       "!**/*.log"
     ],
     "extraResources": [
