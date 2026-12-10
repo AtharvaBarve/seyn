@@ -42,3 +42,26 @@ test('cache clearing protects active, liked, and playlist video IDs', () => {
     '/cache/playlist-id.jpg',
   ]);
 });
+
+test('cache clearing also protects active temporary preparation files', () => {
+  const handlers = new Map();
+  const clearedPaths = [];
+  registerIpcHandlers({
+    ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+    windowProvider: () => null,
+    settings: { read: () => ({ likedSongs: [], playlists: [] }), update: () => ({}) },
+    cache: { clear: (paths) => { clearedPaths.push(...paths); return { removed: 0 }; } },
+    library: { scanMusicFolder: () => [] },
+    media: {
+      searchYoutube: async () => [],
+      getLyricsFromVideo: async () => ({ lyrics: '', lines: [] }),
+      downloadAudio: async () => null,
+      getActiveCachePaths: () => ['/cache/song.mp3.request.part'],
+      audioPathById: (id) => `/cache/${id}.mp3`,
+      thumbPathById: (id) => `/cache/${id}.jpg`,
+    },
+  });
+
+  handlers.get('clear-cache')({}, []);
+  assert.equal(clearedPaths.includes('/cache/song.mp3.request.part'), true);
+});

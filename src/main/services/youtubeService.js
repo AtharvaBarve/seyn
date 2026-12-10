@@ -11,6 +11,7 @@ const { createProviderHealthService } = require('../providers/providerHealthServ
 const { createYtdlProvider } = require('../providers/ytdlProvider');
 const { createYtDlpProvider } = require('../providers/ytdlpProvider');
 const { validatePlaybackSource } = require('../providers/playbackSourceValidation');
+const { getValidCachedAudioPath } = require('./audioCacheValidation');
 
 const CACHE_DIR = path.join(app.getPath('userData'), CACHE_DIR_NAME);
 
@@ -204,9 +205,8 @@ async function searchYoutube(query, source = 'youtube-music', requestId = '') {
   if (!term) return [];
 
   if (source === 'youtube-music') {
-    try {
-      const results = await spawnYtMusicSearch(term, requestId);
-      return results.map((item) => ({
+    const results = await spawnYtMusicSearch(term, requestId);
+    return results.map((item) => ({
         id: item.videoId || item.id,
         title: item.title,
         artist: item.artist || 'Unknown artist',
@@ -217,16 +217,11 @@ async function searchYoutube(query, source = 'youtube-music', requestId = '') {
         author: item.artist || 'Unknown artist',
         url: item.url || `https://music.youtube.com/watch?v=${item.videoId || item.id}`,
         lyrics: item.lyrics || '',
-      }));
-    } catch (error) {
-      console.error('[searchYoutube][ytmusic]', error);
-      return [];
-    }
+    }));
   }
 
-  try {
-    const result = await ytSearch(term);
-    return (result?.videos || []).slice(0, 25).map((video) => ({
+  const result = await ytSearch(term);
+  return (result?.videos || []).slice(0, 25).map((video) => ({
       id: video.videoId,
       title: video.title,
       artist: video.author?.name || 'Unknown artist',
@@ -236,26 +231,21 @@ async function searchYoutube(query, source = 'youtube-music', requestId = '') {
       source: source,
       author: video.author?.name || 'Unknown artist',
       url: video.url,
-    }));
-  } catch (error) {
-    console.error('[searchYoutube]', error);
-    return [];
-  }
+  }));
 }
 
 async function getLyricsFromVideo(videoId, source = 'youtube-music', requestId = '') {
   if (!videoId || source !== 'youtube-music') return { lyrics: '', lines: [] };
-  try {
-    return await spawnYtMusicLyrics(videoId, requestId);
-  } catch (error) {
-    console.error('[getLyricsFromVideo]', error);
-    return { lyrics: '', lines: [] };
-  }
+  return spawnYtMusicLyrics(videoId, requestId);
 }
 
 function audioPathById(videoId) {
   ensureCacheDir();
   return path.join(CACHE_DIR, `${videoId}.mp3`);
+}
+
+function cachedAudioPath(videoId) {
+  return getValidCachedAudioPath(videoId, CACHE_DIR, { removeInvalid: true });
 }
 
 function thumbPathById(videoId) {
@@ -296,6 +286,7 @@ function createDownloadEntry(video, filePath) {
     abort: () => controller.abort(),
   };
   const entry = {
+    filePath,
     controller,
     consumers: new Set(),
     settled: false,
@@ -369,6 +360,24 @@ function cancelRequest(requestId) {
 function resolvePlaybackSource(video) {
   if (!video?.videoId) return null;
   const requestId = video.requestId || `source-${video.videoId}-${Date.now()}`;
+  const cacheStartedAt = performance.now();
+  const cachedPath = cachedAudioPath(video.videoId);
+  emitPerformanceMetric({
+    requestId,
+    operation: 'cache-lookup',
+    phase: cachedPath ? 'hit' : 'miss',
+    videoId: video.videoId,
+    durationMs: performance.now() - cacheStartedAt,
+  });
+  if (cachedPath) {
+    emitPerformanceMetric({
+      requestId,
+      operation: 'media-source-resolution',
+      phase: 'cache-hit',
+      videoId: video.videoId,
+    });
+    return { type: 'cache-file', path: cachedPath, videoId: video.videoId };
+  }
   const existing = activePlaybackSources.get(video.videoId);
   if (existing) {
     existing.consumers.add(requestId);
@@ -438,15 +447,15 @@ function downloadAudio(video) {
   const preparationStartedAt = performance.now();
   const cacheLookupStartedAt = performance.now();
   const filePath = audioPathById(video.videoId);
-  const cacheHit = fs.existsSync(filePath) && fs.statSync(filePath).size > 0;
+  const cachedPath = cachedAudioPath(video.videoId);
   emitPerformanceMetric({
     requestId,
     operation: 'cache-lookup',
-    phase: cacheHit ? 'hit' : 'miss',
+    phase: cachedPath ? 'hit' : 'miss',
     videoId: video.videoId,
     durationMs: performance.now() - cacheLookupStartedAt,
   });
-  if (cacheHit) {
+  if (cachedPath) {
     emitPerformanceMetric({
       requestId,
       operation: 'media-preparation',
@@ -455,7 +464,7 @@ function downloadAudio(video) {
       source: 'cache',
       durationMs: performance.now() - preparationStartedAt,
     });
-    return filePath;
+    return cachedPath;
   }
 
   const consumerId = requestId || `consumer-${video.videoId}-${Date.now()}-${Math.random()}`;
@@ -472,6 +481,25 @@ function downloadAudio(video) {
   });
 }
 
+function getActiveCachePaths() {
+  const protectedPaths = [];
+  for (const entry of activeDownloads.values()) {
+    if (entry.filePath) protectedPaths.push(entry.filePath);
+    const baseName = entry.filePath ? path.basename(entry.filePath) : '';
+    if (!baseName || !fs.existsSync(CACHE_DIR)) continue;
+    try {
+      for (const name of fs.readdirSync(CACHE_DIR)) {
+        if (name.startsWith(`${baseName}.`) && /\.part(?:\.mp3)?$/.test(name)) {
+          protectedPaths.push(path.join(CACHE_DIR, name));
+        }
+      }
+    } catch (error) {
+      // Cache protection is best effort; the active final path remains known.
+    }
+  }
+  return protectedPaths;
+}
+
 module.exports = {
   ensureCacheDir,
   searchYoutube,
@@ -480,6 +508,8 @@ module.exports = {
   downloadAudio,
   cancelDownload,
   cancelRequest,
+  getActiveCachePaths,
+  cachedAudioPath,
   CACHE_DIR,
   thumbPathById,
   audioPathById,

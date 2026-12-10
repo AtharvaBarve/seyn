@@ -1,9 +1,10 @@
 const { app, BrowserWindow, ipcMain, Menu } = require('electron');
 const path = require('path');
-const { searchYoutube, getLyricsFromVideo, resolvePlaybackSource, downloadAudio, cancelDownload, cancelRequest, CACHE_DIR, audioPathById, thumbPathById } = require('./src/main/services/youtubeService');
+const { searchYoutube, getLyricsFromVideo, resolvePlaybackSource, downloadAudio, cancelDownload, cancelRequest, getActiveCachePaths, CACHE_DIR, audioPathById, thumbPathById } = require('./src/main/services/youtubeService');
 const { scanMusicFolder } = require('./src/main/services/libraryService');
 const { createSettingsService } = require('./src/main/services/settingsService');
 const { createCacheService } = require('./src/main/services/cacheService');
+const { createMetadataService } = require('./src/main/services/metadataService');
 const { registerIpcHandlers } = require('./src/main/ipc/registerIpcHandlers');
 
 let mainWindow;
@@ -32,6 +33,16 @@ function createWindow() {
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   createWindow();
+  const configuredCacheLimit = Number(process.env.SEYN_CACHE_MAX_BYTES);
+  const cache = createCacheService(CACHE_DIR, {
+    maxBytes: Number.isFinite(configuredCacheLimit) && configuredCacheLimit >= 0
+      ? configuredCacheLimit
+      : undefined,
+  });
+  const metadata = createMetadataService({
+    cancelRequest,
+    emitMetric: (metric) => console.info('[seyn-performance]', JSON.stringify({ timestamp: new Date().toISOString(), ...metric })),
+  });
   registerIpcHandlers({
     ipcMain,
     windowProvider: () => mainWindow,
@@ -39,9 +50,16 @@ app.whenReady().then(() => {
       path.join(app.getPath('userData'), 'settings.json'),
       path.join(app.getPath('userData'), 'vitune-settings.json'),
     ),
-    cache: createCacheService(CACHE_DIR),
+    cache,
+    metadata,
     library: { scanMusicFolder },
-    media: { searchYoutube, getLyricsFromVideo, resolvePlaybackSource, downloadAudio, cancelDownload, cancelRequest, audioPathById, thumbPathById },
+    media: { searchYoutube, getLyricsFromVideo, resolvePlaybackSource, downloadAudio, cancelDownload, cancelRequest, getActiveCachePaths, audioPathById, thumbPathById },
+  });
+  // Remove only abandoned provider temporary files. The cache service knows
+  // the application-owned filename pattern and leaves active paths alone.
+  setImmediate(() => {
+    const cleanup = cache.cleanupTemporaryFiles?.();
+    if (cleanup?.removed) console.info('[seyn-cache] stale temporary files removed', cleanup);
   });
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

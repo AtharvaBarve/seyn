@@ -1,13 +1,15 @@
 const fs = require('fs');
 const { dialog } = require('electron');
 const { isSafeVideoId, normalizeRequestId, normalizeSearchSource } = require('../../shared/validation');
+const { lyricsCacheKey, searchCacheKey } = require('../services/metadataService');
 
-function registerIpcHandlers({ ipcMain, windowProvider, settings, cache, library, media }) {
+function registerIpcHandlers({ ipcMain, windowProvider, settings, cache, library, media, metadata }) {
   ipcMain.on?.('renderer-performance', (event, metric) => {
     if (!metric || typeof metric !== 'object') return;
     const allowed = [
       'requestId', 'operation', 'phase', 'source', 'playbackSource',
-      'durationMs', 'positionSeconds', 'attempt', 'errorCode', 'transitionLatencyMs',
+      'category', 'durationMs', 'positionSeconds', 'attempt', 'errorCode',
+      'resultCount', 'requestCount', 'transitionLatencyMs',
     ];
     const sanitized = Object.fromEntries(allowed
       .filter((key) => metric[key] !== undefined && (typeof metric[key] === 'string' || typeof metric[key] === 'number'))
@@ -40,27 +42,61 @@ function registerIpcHandlers({ ipcMain, windowProvider, settings, cache, library
     return folder && fs.existsSync(folder) ? library.scanMusicFolder(folder) : [];
   });
 
-  ipcMain.handle('search-youtube', async (_, query, source, requestId) => {
+  ipcMain.handle('search-youtube', async (_, query, source, requestId, category = 'search') => {
     if (typeof query !== 'string' || query.trim().length > 200) return [];
-    return media.searchYoutube(query, normalizeSearchSource(source), normalizeRequestId(requestId));
+    const normalizedSource = normalizeSearchSource(source);
+    const normalizedRequestId = normalizeRequestId(requestId);
+    const normalizedCategory = ['search', 'similar'].includes(category) ? category : 'search';
+    if (!metadata) return media.searchYoutube(query, normalizedSource, normalizedRequestId);
+    try {
+      return await metadata.request({
+        category: normalizedCategory,
+        key: searchCacheKey(query, normalizedSource, normalizedCategory),
+        requestId: normalizedRequestId,
+        execute: (underlyingRequestId) => media.searchYoutube(query, normalizedSource, underlyingRequestId),
+      });
+    } catch (error) {
+      if (error?.code === 'cancelled') throw error;
+      return [];
+    }
   });
 
   ipcMain.handle('get-lyrics', async (_, videoId, source, requestId) => {
     if (!isSafeVideoId(videoId)) return { lyrics: '', lines: [] };
-    return media.getLyricsFromVideo(
-      videoId,
-      normalizeSearchSource(source),
-      normalizeRequestId(requestId),
-    );
+    const normalizedSource = normalizeSearchSource(source);
+    const normalizedRequestId = normalizeRequestId(requestId);
+    if (!metadata) return media.getLyricsFromVideo(videoId, normalizedSource, normalizedRequestId);
+    try {
+      return await metadata.request({
+        category: 'lyrics',
+        key: lyricsCacheKey(videoId, normalizedSource),
+        requestId: normalizedRequestId,
+        execute: (underlyingRequestId) => media.getLyricsFromVideo(videoId, normalizedSource, underlyingRequestId),
+      });
+    } catch (error) {
+      if (error?.code === 'cancelled') throw error;
+      return { lyrics: '', lines: [] };
+    }
   });
 
   ipcMain.handle('download-audio', async (_, video) => {
     if (!video || !isSafeVideoId(video.videoId)) return null;
-    return media.downloadAudio({
+    const result = await media.downloadAudio({
       videoId: video.videoId,
       thumbnail: typeof video.thumbnail === 'string' ? video.thumbnail : '',
       requestId: normalizeRequestId(video.requestId),
     });
+    const eviction = cache.enforceLimit?.([
+      media.audioPathById(video.videoId),
+      ...(media.getActiveCachePaths?.() || []),
+    ]);
+    if (eviction?.overLimit) {
+      console.warn('[seyn-cache] protected cache content exceeds configured limit', {
+        totalBytes: eviction.totalBytes,
+        limitBytes: eviction.limitBytes,
+      });
+    }
+    return result;
   });
 
   ipcMain.handle('resolve-playback-source', async (_, video) => {
@@ -76,7 +112,10 @@ function registerIpcHandlers({ ipcMain, windowProvider, settings, cache, library
   ));
 
   ipcMain.handle('cancel-request', (_, requestId) => (
-    Boolean(media.cancelRequest?.(normalizeRequestId(requestId)))
+    Boolean(
+      metadata?.cancel(normalizeRequestId(requestId))
+      || media.cancelRequest?.(normalizeRequestId(requestId)),
+    )
   ));
 
   ipcMain.handle('clear-cache', (_, protectedVideoIds = []) => {
@@ -94,7 +133,7 @@ function registerIpcHandlers({ ipcMain, windowProvider, settings, cache, library
     const protectedPaths = ids.flatMap((videoId) => [
       media.audioPathById(videoId),
       media.thumbPathById(videoId),
-    ]);
+    ]).concat(media.getActiveCachePaths?.() || []);
     return cache.clear(protectedPaths);
   });
 

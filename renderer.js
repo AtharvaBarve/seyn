@@ -27,6 +27,12 @@ const state = {
   backgroundRequestIds: new Set(),
   playbackPreparationActive: false,
   recommendationsPending: false,
+  activeSearchRequestId: null,
+  searchRequestToken: 0,
+  similarRequestToken: 0,
+  activeRecommendationRequestId: null,
+  recommendationRequestToken: 0,
+  recommendationCache: new Map(),
 };
 
 let performanceRequestSequence = 0;
@@ -755,7 +761,10 @@ async function fetchLyricsForSong(song, requestId = createPerformanceRequestId('
       phase: 'completed',
       durationMs: performanceNow() - startedAt,
     });
-    if (state.lyricsRequestToken !== token) return;
+    if (state.lyricsRequestToken !== token) {
+      emitPerformanceMetric({ requestId, operation: 'metadata-lyrics', phase: 'stale-response' });
+      return;
+    }
     const result = typeof lyricsResult === 'string' ? { lyrics: lyricsResult, lines: [] } : (lyricsResult || {});
     const finalLyrics = String(result.lyrics || '').trim();
     song.lyrics = finalLyrics || 'No lyrics available';
@@ -770,7 +779,10 @@ async function fetchLyricsForSong(song, requestId = createPerformanceRequestId('
       phase: 'error',
       durationMs: performanceNow() - startedAt,
     });
-    if (state.lyricsRequestToken !== token) return;
+    if (state.lyricsRequestToken !== token) {
+      emitPerformanceMetric({ requestId, operation: 'metadata-lyrics', phase: 'stale-response' });
+      return;
+    }
     song.lyrics = 'No lyrics available';
     if (state.currentSong && songKey(state.currentSong) === songKey(song)) {
       updateDetail(song);
@@ -786,10 +798,11 @@ async function fetchSimilarSongsForSong(song) {
     return;
   }
   const requestId = createPerformanceRequestId('similar');
+  const requestToken = ++state.similarRequestToken;
   state.backgroundRequestIds.add(requestId);
   const startedAt = performanceNow();
   try {
-    const results = await window.electronAPI.searchYouTube(query, 'youtube-music', requestId);
+    const results = await window.electronAPI.searchYouTube(query, 'youtube-music', requestId, 'similar');
     emitPerformanceMetric({
       requestId,
       operation: 'metadata-similar',
@@ -797,6 +810,10 @@ async function fetchSimilarSongsForSong(song) {
       durationMs: performanceNow() - startedAt,
       resultCount: results?.length || 0,
     });
+    if (requestToken !== state.similarRequestToken || state.currentSong !== song) {
+      emitPerformanceMetric({ requestId, operation: 'metadata-similar', phase: 'stale-response' });
+      return;
+    }
     const mapped = (results || []).map((item) => ({
       id: item.videoId || item.id,
       title: item.title,
@@ -817,8 +834,10 @@ async function fetchSimilarSongsForSong(song) {
       phase: 'error',
       durationMs: performanceNow() - startedAt,
     });
-    state.similarSongs = [];
-    renderHomeRecommendations();
+    if (requestToken === state.similarRequestToken && state.currentSong === song) {
+      state.similarSongs = [];
+      renderHomeRecommendations();
+    }
   } finally {
     state.backgroundRequestIds.delete(requestId);
   }
@@ -853,25 +872,50 @@ async function refreshRecommendations() {
   const profileArtists = Object.keys(artistScores)
     .sort((a, b) => artistScores[b] - artistScores[a])
     .slice(0, 2);
+  const recommendationKey = JSON.stringify({
+    artists: profileArtists,
+    history: state.history.map(songKey),
+    liked: state.liked.slice().sort(),
+  });
+  const cachedRecommendation = state.recommendationCache.get(recommendationKey);
+  if (cachedRecommendation && cachedRecommendation.expiresAt > Date.now()) {
+    emitPerformanceMetric({ operation: 'metadata-cache', category: 'recommendations', phase: 'hit' });
+    state.recommendations = cachedRecommendation.value;
+    renderHomeRecommendations();
+    return;
+  }
+  if (cachedRecommendation) state.recommendationCache.delete(recommendationKey);
+  if (state.activeRecommendationRequestId) return;
+  emitPerformanceMetric({ operation: 'metadata-cache', category: 'recommendations', phase: 'miss' });
   const starterQueries = ['Hindi hits 2026', 'English pop hits', 'indie music discoveries', 'Bollywood romantic songs', 'K-pop essentials'];
   const explorationQueries = shuffle(starterQueries).slice(0, profileArtists.length ? 1 : 3);
   const queries = profileArtists.length > 0
     ? [`${profileArtists[0]} songs`, `${profileArtists[0]} similar artists`, ...explorationQueries]
     : explorationQueries;
   const requestId = createPerformanceRequestId('recommendations');
+  const requestToken = ++state.recommendationRequestToken;
+  state.activeRecommendationRequestId = requestId;
   state.backgroundRequestIds.add(requestId);
   const startedAt = performanceNow();
   try {
-    const batches = await Promise.all(queries.map((query) => window.electronAPI.searchYouTube(query, 'youtube-music', requestId)));
+    const uniqueQueries = [...new Set(queries.map((query) => query.trim()).filter(Boolean))];
+    const batches = await Promise.all(uniqueQueries.map((query) => window.electronAPI.searchYouTube(query, 'youtube-music', requestId, 'search')));
     emitPerformanceMetric({
       requestId,
       operation: 'metadata-recommendations',
       phase: 'completed',
       durationMs: performanceNow() - startedAt,
-      requestCount: queries.length,
+      requestCount: uniqueQueries.length,
     });
+    if (requestToken !== state.recommendationRequestToken) {
+      emitPerformanceMetric({ requestId, operation: 'metadata-recommendations', phase: 'stale-response' });
+      return;
+    }
     const excluded = new Set(state.currentSong ? [songKey(state.currentSong)] : []);
-    state.recommendations = dedupeSongs(batches.flatMap(mapRecommendationResults), excluded).slice(0, 24);
+    const recommendationResults = dedupeSongs(batches.flatMap(mapRecommendationResults), excluded).slice(0, 24);
+    state.recommendationCache.set(recommendationKey, { value: recommendationResults, expiresAt: Date.now() + 10 * 60 * 1000 });
+    while (state.recommendationCache.size > 10) state.recommendationCache.delete(state.recommendationCache.keys().next().value);
+    state.recommendations = recommendationResults;
     renderHomeRecommendations();
   } catch (error) {
     emitPerformanceMetric({
@@ -881,10 +925,15 @@ async function refreshRecommendations() {
       durationMs: performanceNow() - startedAt,
       requestCount: queries.length,
     });
-    state.recommendations = [];
-    renderHomeRecommendations();
+    if (requestToken === state.recommendationRequestToken) {
+      state.recommendations = [];
+      renderHomeRecommendations();
+    } else {
+      emitPerformanceMetric({ requestId, operation: 'metadata-recommendations', phase: 'stale-response' });
+    }
   } finally {
     state.backgroundRequestIds.delete(requestId);
+    if (state.activeRecommendationRequestId === requestId) state.activeRecommendationRequestId = null;
   }
 }
 
@@ -903,12 +952,16 @@ function startSongBackgroundWork(song, requestId) {
 function playSong(song, playbackList = null) {
   if (!song) return;
   const requestToken = ++state.playbackRequestToken;
+  state.lyricsRequestToken = null;
+  state.similarRequestToken += 1;
+  state.recommendationRequestToken += 1;
   const requestId = createPerformanceRequestId('playback');
   if (state.activePlaybackRequestId) {
     window.electronAPI.cancelRequest(state.activePlaybackRequestId);
   }
   state.backgroundRequestIds.forEach((backgroundRequestId) => window.electronAPI.cancelRequest(backgroundRequestId));
   state.backgroundRequestIds.clear();
+  state.activeRecommendationRequestId = null;
   state.activePlaybackRequestId = requestId;
   const selectedAt = performanceNow();
   const source = song.source === 'local' ? 'local' : 'online';
@@ -957,6 +1010,9 @@ function playSong(song, playbackList = null) {
       }
     };
     const startResolvedSource = (sourceResult) => {
+      if (sourceResult?.type === 'cache-file' && sourceResult.path) {
+        return Promise.resolve({ filePath: toUrl(sourceResult.path), playbackSource: 'cache' });
+      }
       if (!sourceResult?.url) return window.electronAPI.downloadAudio({ ...song, requestId })
         .then((filePath) => ({ filePath, playbackSource: 'completed-file' }));
       const validation = validateRemotePlaybackSource(sourceResult);
@@ -1099,20 +1155,24 @@ async function performSearch(query) {
   state.activeSource = source;
   setView(targetView);
   els.searchStatus.textContent = 'Searching...';
+  if (state.activeSearchRequestId) window.electronAPI.cancelRequest(state.activeSearchRequestId);
   const requestId = createPerformanceRequestId('search');
+  const requestToken = ++state.searchRequestToken;
+  state.activeSearchRequestId = requestId;
   const startedAt = performanceNow();
 
   try {
-    const [songResults, videoResults] = await Promise.all([
-      window.electronAPI.searchYouTube(q, 'youtube-music', requestId),
-      window.electronAPI.searchYouTube(q, 'youtube', requestId),
-    ]);
+    const results = await window.electronAPI.searchYouTube(q, source, requestId, 'search');
+    if (requestToken !== state.searchRequestToken) {
+      emitPerformanceMetric({ requestId, operation: 'metadata-search', phase: 'stale-response' });
+      return;
+    }
     emitPerformanceMetric({
       requestId,
       operation: 'metadata-search',
       phase: 'completed',
       durationMs: performanceNow() - startedAt,
-      resultCount: (songResults?.length || 0) + (videoResults?.length || 0),
+      resultCount: results?.length || 0,
     });
     const mapResults = (results, resultSource) => dedupeSongs((results || []).map((item) => ({
       id: item.videoId || item.id,
@@ -1124,10 +1184,9 @@ async function performSearch(query) {
       videoId: item.videoId || item.id,
       lyrics: item.lyrics || '',
     })));
-    const mappedSongs = mapResults(songResults, 'youtube-music');
-    const mappedVideos = mapResults(videoResults, 'youtube');
-    state.songs = mappedSongs;
-    state.videos = mappedVideos;
+    const mappedResults = mapResults(results, source);
+    if (source === 'youtube') state.videos = mappedResults;
+    else state.songs = mappedResults;
 
     if (targetView === 'videos') {
       renderVideos();
@@ -1135,7 +1194,9 @@ async function performSearch(query) {
       renderSongs();
     }
 
-    els.searchStatus.textContent = `${mappedSongs.length} songs • ${mappedVideos.length} videos`;
+    els.searchStatus.textContent = source === 'youtube'
+      ? `${mappedResults.length} videos`
+      : `${mappedResults.length} songs`;
   } catch (error) {
     emitPerformanceMetric({
       requestId,
@@ -1143,8 +1204,12 @@ async function performSearch(query) {
       phase: 'error',
       durationMs: performanceNow() - startedAt,
     });
-    console.error(error);
-    els.searchStatus.textContent = 'Search failed';
+    if (requestToken === state.searchRequestToken && error?.code !== 'cancelled') {
+      console.error(error);
+      els.searchStatus.textContent = 'Search failed';
+    }
+  } finally {
+    if (state.activeSearchRequestId === requestId) state.activeSearchRequestId = null;
   }
 }
 
