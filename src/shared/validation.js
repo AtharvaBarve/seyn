@@ -37,7 +37,7 @@ function normalizeSettings(input = {}) {
     playCounts: isPlainObject(source.playCounts) ? source.playCounts : {},
     autoReplay: Boolean(source.autoReplay),
     syncLyrics: source.syncLyrics !== false,
-    theme: source.theme === 'light' ? 'light' : 'dark',
+    theme: ['dark', 'light', 'oled'].includes(source.theme) ? source.theme : 'dark',
   };
 }
 

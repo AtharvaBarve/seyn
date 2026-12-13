@@ -17,7 +17,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
-    minWidth: 1100,
+    minWidth: 1024,
     minHeight: 700,
     backgroundColor: '#000000',
     icon: path.join(__dirname, 'assets', 'seyn-logo.png'),

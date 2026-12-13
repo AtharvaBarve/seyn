@@ -4,13 +4,18 @@ Status: approved visual direction and implementation specification. This documen
 
 ## 1. Design philosophy
 
+Ambient Expressive is the approved production direction for Seyn. Expanded
+Now Playing is an artwork-led listening environment; the compact player remains
+a browsing affordance only. This supersedes the earlier dashboard-like
+assumption that the persistent player bar is also the primary listening view.
+
 Seyn is a focused desktop music application: quiet when the user is browsing, expressive when music is playing, and dense enough to remain useful on a laptop. The visual language is premium and atmospheric without becoming decorative.
 
 The reference direction establishes five principles:
 
 1. **Playback is the visual center.** Album art, title, artist and transport controls receive the strongest hierarchy.
 2. **Dark surfaces are tonal, not flat.** Near-black layers separate navigation, content, detail panels and the player without heavy borders or shadows.
-3. **Accent colour belongs to the current song.** Artwork-derived colour should tint controls and selected states, not paint every surface.
+3. **Accent colour belongs to the current song.** Artwork-derived colour should tint controls and selected states, not paint every surface. The neutral environment remains dominant.
 4. **Desktop density is intentional.** The application uses a persistent sidebar, a wide content region and an optional right detail panel rather than a stretched mobile layout.
 5. **Motion communicates state.** Transitions explain navigation, selection, buffering and panel changes; they do not compete with the music.
 
@@ -61,13 +66,13 @@ The supplied reference shows a 1680 × 940 desktop composition with:
 - A left navigation rail approximately 210–220 px wide.
 - A central workspace occupying roughly 58–62% of the window.
 - A right now-playing/lyrics or queue region approximately 370–400 px wide.
-- A compact fixed player bar along the bottom.
+- A compact fixed player bar along the bottom while browsing; expanded Now Playing removes this duplicate transport surface.
 - A rounded search field in the top workspace header.
 - Near-black background surfaces with a restrained purple/pink artwork accent.
 - Large square or slightly landscape album artwork in the centerpiece view.
 - Rounded controls with a filled expressive primary play button.
 - Compact row-based search and library results.
-- A segmented Lyrics / Queue control in the right panel.
+- A spacious Lyrics / Queue contextual panel integrated into the listening environment.
 
 These measurements are visual proportions from the reference, not fixed pixel requirements. The layout must preserve the relationships at other desktop sizes.
 
@@ -179,7 +184,7 @@ Rules:
 Use the platform UI stack first:
 
 ```css
-font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+font-family: "Noto Sans", "Liberation Sans", Arial, sans-serif;
 ```
 
 Typography scale:
@@ -190,7 +195,8 @@ Typography scale:
 | Page title | 26–32 px | 700 | Home, Library, Search headings |
 | Section title | 17–20 px | 650 | Recommendation and queue sections |
 | Track title | 14–16 px | 600 | Rows and player metadata |
-| Body | 14 px | 400–500 | Lyrics and supporting content |
+| Body | 14 px | 400–500 | Supporting content |
+| Lyrics | 22–28 px | 400–600 | Expanded synchronized or static lyrics |
 | Label | 11–12 px | 600 | Tabs, metadata labels, status |
 | Supporting | 12–13 px | 400 | Artist, duration, counts |
 
@@ -318,42 +324,47 @@ Horizontal collections use large enough artwork to communicate content but avoid
 
 ### Now Playing
 
-At wide desktop sizes, the now-playing view is a two-region composition:
+At wide desktop sizes, the now-playing view is a three-area composition:
 
 ```text
-[large artwork + identity + controls] [lyrics / queue panel]
+[sidebar] [large artwork + identity + controls] [lyrics / queue panel]
 ```
+
+The center is strictly vertical at every desktop width. Its order is square
+artwork, title with like/more actions, artist, seek control with timestamps,
+transport controls, then compact volume. The center must not switch to an
+artwork-and-controls row at larger widths or ultrawide resolutions.
 
 Center region:
 
-- Artwork occupies 360–520 px depending on available height.
+- Artwork is the dominant visual element, occupying approximately 480–560 px at 1920 × 1080 and shrinking responsively when needed.
 - Track title is prominent but not oversized.
 - Artist sits below with secondary contrast.
 - Like and playlist actions sit near identity, not mixed into transport.
 - Seek slider spans the control region with elapsed and remaining time.
-- Primary play/pause is a 48–56 px circular expressive control.
+- Primary play/pause is a 56–68 px circular expressive control.
 - Previous and next are 24–32 px controls.
 - Repeat and shuffle are separate stateful controls when implemented.
 
 Background:
 
-- Use a restrained radial or linear artwork glow behind the content.
-- Keep the central content on a stable dark tonal layer for contrast.
+- Use a restrained radial or linear artwork glow behind the content, transitioning over approximately 400–700 ms when the track changes.
+- Keep the central content on a stable dark tonal layer for contrast; do not wrap the composition in a large card.
 - Do not animate a fake waveform unless it is explicitly labelled as decorative and does not imply audio analysis.
 
 ### Lyrics panel
 
 - Panel header uses a Lyrics / Queue segmented switch.
-- Lyrics use 16–18 px body text in the expanded now-playing view.
-- Line height is 1.7–1.9.
-- Timestamped lyrics receive active-line highlighting with accent border or tonal background.
+- Lyrics use 22–28 px text in the expanded now-playing view with comfortable vertical spacing.
+- Active lines use medium or semibold emphasis and artwork-derived colour influence without a bright rectangular highlight.
+- Timestamped lines are independently scrollable and seekable when the existing playback controller can safely seek.
 - Static lyrics use readable paragraphs without pretending to be synchronized.
 - Loading, unavailable and empty states are explicit.
 - Keep scroll position stable when metadata refreshes unless the current line changes.
 
 ### Queue panel
 
-The visual design should reserve the panel now, while behavior is implemented separately:
+The contextual panel uses the existing queue model and playback callbacks:
 
 - Current item at the top with selected treatment.
 - Upcoming items in compact rows.
@@ -363,11 +374,11 @@ The visual design should reserve the panel now, while behavior is implemented se
 - Queue header actions for shuffle, repeat and clear.
 - Empty queue state with a clear path back to search or library.
 
-Current implementation only has an implicit playback list. Queue controls shown in a future prototype must be marked as proposed until the queue model exists.
+Do not create a second queue implementation. Reordering, remove, clear-upcoming and current-track actions remain backed by the existing model.
 
 ### Bottom player bar
 
-Persistent at desktop widths:
+Persistent while browsing at desktop widths:
 
 ```text
 [thumbnail + title + artist] [transport + progress] [lyrics / like / volume / queue]
@@ -378,7 +389,7 @@ Persistent at desktop widths:
 - Center transport stays visually centered in the window, not merely centered in the remaining flex space.
 - Progress row includes elapsed and duration labels.
 - Right actions remain compact and do not collapse into tiny targets.
-- When no song is active, show a quiet empty state rather than disabled-looking clutter.
+- When no song is active, show a quiet empty state rather than disabled-looking clutter. Hide the bar in expanded Now Playing so controls appear exactly once.
 
 ### Library, playlists, likes and history
 
@@ -405,17 +416,17 @@ The app remains desktop-first. The minimum usable window should remain approxima
 
 | Viewport | Layout |
 |---|---|
-| 1920 × 1080 | Full sidebar, workspace, right lyrics/queue panel, persistent player bar |
-| 1366 × 768 | Full sidebar, reduced right panel, compact artwork and player controls |
-| 1280 × 800 | Full sidebar, right panel if content permits; otherwise collapsible detail panel |
-| 1024 × 768 | Icon or narrow sidebar, main workspace and player bar; right panel becomes a toggleable drawer |
+| 1920 × 1080 | Full sidebar, artwork-led workspace, right lyrics/queue panel; no duplicate player bar in Now Playing |
+| 1366 × 768 | Full sidebar, reduced right panel, compact artwork and controls |
+| 1280 × 800 | Full sidebar, right panel if content permits; otherwise collapsible detail drawer |
+| 1024 × 768 | Narrow sidebar, responsive artwork and controls; right panel becomes a toggleable drawer |
 | Ultrawide | Cap content measure; do not stretch rows and lyrics across the full window |
 
 Rules:
 
 - Sidebar collapse happens before content becomes unusably narrow.
 - Right panel can collapse into a drawer below the detail breakpoint.
-- The player bar remains available at all desktop widths.
+- The mini-player remains available throughout browsing; expanded Now Playing owns its transport controls.
 - Search and transport controls retain minimum hit targets.
 - Do not introduce a mobile bottom navigation pattern.
 - Long titles truncate with accessible full text via tooltip or title attribute.
@@ -428,7 +439,7 @@ Rules:
 Micro feedback: 100–140 ms
 Hover/focus: 140–180 ms
 Panel open/close: 220–280 ms
-Artwork and theme transition: 240–360 ms
+Artwork and theme transition: 400–700 ms
 Modal entrance: 180–240 ms
 ```
 
@@ -619,4 +630,98 @@ Proposed functionality must not be shown as operational UI until its underlying 
 - The right panel can represent Lyrics now and Queue later without a second competing layout system.
 - The player bar remains usable at 1024 × 768.
 - Keyboard navigation, reduced motion and screen-reader labels are present before visual polish is considered complete.
+
+## 14. Final production refinement rules
+
+These rules supersede earlier prototype copy and spacing decisions where they conflict. They describe the production presentation grammar and are mandatory for future UI work.
+
+### Typography
+
+- Use the installed `"Noto Sans", "Liberation Sans", Arial, sans-serif` stack as the production family. Do not depend on a remote font CDN.
+- Define semantic roles: display 32–40px/700, page heading 30–38px/700, section heading 18–20px/650, track title 14–15px/600, body 14px/400–500, caption 12px/400–500.
+- Apply `font-variant-numeric: tabular-nums` only to timestamps, durations, counts and other aligned numeric values.
+- Typography must be verified from computed/rendered styles. A declaration containing `Inter` is insufficient if the active font is unavailable.
+- Form controls inherit the UI font. Monospace is reserved for technical diagnostics, never for the application interface.
+
+### Spacing and alignment
+
+- Use the shared 4px scale: `4, 8, 12, 16, 24, 32, 48`.
+- Page headings, collection grids and song lists share one content boundary. Do not separate a heading from its action with an unrelated descriptive toolbar.
+- Use 24–32px page padding, 24px region gaps, 12–16px row/card gaps and 8–12px control gaps.
+- Prefer one layout gap over stacked arbitrary margins. Avoid oversized empty hero regions and nested decorative containers.
+
+### Icons and controls
+
+- Standard icons render at 20px; prominent playback icons may use 22–24px; row and secondary icons use 16–18px.
+- SVGs must have explicit width, height and flex-basis. Never allow a generic `.icon { width: 100%; height: 100% }` rule to size standalone icons inside buttons.
+- Buttons retain at least 40×40px interaction areas, with 44–48px for primary playback controls. Visible artwork and icon geometry remain smaller than the hit area.
+- Use one rounded-line icon family, explicit accessible labels and visible focus states.
+
+### Interface copy
+
+- Use direct page headings: `Search`, `Library`, `Playlists`, `Liked songs`, `History`, `Settings`.
+- Remove decorative eyebrow labels, status slogans, promotional descriptions and invented product voice. Keep copy only when it communicates an action, count, loading/error state or useful instruction.
+- The Home greeting is one short sentence selected once per application session; it must not change during rerenders or navigation. Do not add a profile system for greetings.
+
+### Playlist presentation
+
+- The playlist page has one header row: `Playlists` on the left and a compact `New playlist` button on the right.
+- Existing playlists use a responsive, consistently sized square-artwork grid. Each card contains artwork, name and track count with a quiet hover state.
+- The create action is a compact button with a 20–24px plus icon, never a large empty card or full-height icon tile.
+- Missing artwork uses the neutral application placeholder and never fake production data.
+
+### Contextual panel and colour
+
+- Lyrics/Queue is an optional contextual panel. With no selected track it starts collapsed and must not reserve a large empty region; explicit Lyrics or Queue controls open it.
+- Lyrics prioritize 22–28px readable text, approximately 1.25 line height, spacious vertical rhythm and clear active-line treatment. Queue rows use the same artwork/title/artist grammar as the main list.
+- Surfaces stay neutral near-black (or intentional light/OLED equivalents). Artwork-derived colour is limited to primary controls, selection, progress and a restrained Now Playing glow.
+- No permanent page-wide purple/pink radial glow. Neutral fallback is used until eligible artwork is available.
+
+### Artwork interaction and collection geometry
+
+- Artwork cards use the shared SVG play icon, never emoji or Unicode playback glyphs.
+- Hover and keyboard focus dim the artwork and reveal a compact 36px circular
+  play action with a 150–200ms opacity/transform transition.
+- Artwork grids use bounded square cards (`150–240px` depending on context),
+  stable gaps and start alignment. One or two items must never stretch to fill
+  the entire content width.
+- Expanded artwork may prefer a distinct high-resolution provider variant;
+  lists and queue rows use the compact variant. Low-resolution artwork remains
+  an immediate fallback while a higher-resolution image loads.
+
+### Keyboard playback
+
+- When focus is not in a typing control, Right/Left Arrow seek by ±5 seconds
+  through the playback controller. Space toggles playback in the same context.
+- Seeking clamps to known duration and remains safe before media metadata is
+  available. Native input, button and slider interactions take precedence.
+
+### Focus and horizontal collections
+
+- Only interactive controls and seekable lyric lines are keyboard-focusable.
+  Layout wrappers, scroll regions and the main content root must not use
+  `tabindex` for route changes.
+- Mouse focus does not produce a visible ring. Keyboard focus uses a subtle
+  artwork-accented ring with a neutral separation halo; never use a global
+  `*:focus { outline: none; }` reset.
+- Continue listening and similar artwork collections remain single-row,
+  horizontally scrollable collections with bounded square cards. Five items
+  must not wrap into a second row or stretch to fill the page.
+
+### Artwork resolution
+
+- Search providers may expose multiple thumbnail sizes. Preserve the highest
+  returned artwork for expanded Now Playing and use the same provider result
+  for list thumbnails unless a distinct lightweight field already exists.
+- Never invent an image URL, use an unrestricted proxy, upscale artwork or
+  replace missing artwork with generated content.
+
+### Prohibited patterns
+
+- Monospace as the interface font.
+- `width: 100%` or `height: 100%` as a generic SVG sizing rule.
+- Decorative all-caps eyebrow labels, marketing copy, status slogans or redundant subtitles.
+- Oversized create cards, giant plus icons, inconsistent card widths or detached page actions.
+- Large decorative banners, excessive gradients/glass effects, persistent colour washes or fake recommendations.
+- A permanently open empty Lyrics/Queue panel, duplicate playback controls or a second audio element.
 

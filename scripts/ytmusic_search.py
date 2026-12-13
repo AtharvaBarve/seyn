@@ -22,12 +22,9 @@ def get_artist_name(item):
     return item.get("artist") or "Unknown artist"
 
 
-def best_thumbnail(item):
+def thumbnail_urls(item):
     thumbnails = item.get("thumbnails") or []
-    if not thumbnails:
-        return item.get("thumbnail") or ""
-    best = thumbnails[-1]
-    return best.get("url") or ""
+    return [thumb.get("url") for thumb in thumbnails if thumb.get("url")]
 
 
 def main():
@@ -60,13 +57,20 @@ def main():
         title = item.get("title") or "Unknown title"
         artist = get_artist_name(item)
 
+        thumbnails = thumbnail_urls(item)
+        smallest = thumbnails[0] if thumbnails else item.get("thumbnail") or ""
+        medium = thumbnails[len(thumbnails) // 2] if thumbnails else smallest
+        best = thumbnails[-1] if thumbnails else smallest
         items.append({
             "id": video_id,
             "videoId": video_id,
             "title": title,
             "artist": artist,
             "duration": item.get("duration") or "0:00",
-            "thumbnail": best_thumbnail(item),
+            "thumbnail": smallest,
+            "thumbnailMedium": medium,
+            "thumbnailLarge": best,
+            "thumbnailVariants": thumbnails,
             "url": f"https://music.youtube.com/watch?v={video_id}" if video_id else "",
             "streamUrl": None,
             "lyrics": "",

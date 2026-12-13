@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const fs = require('fs');
 const { performance } = require('perf_hooks');
 const { spawn } = require('child_process');
@@ -7,7 +8,7 @@ function createYtDlpProvider({ resolveExecutable, emitMetric = () => {} }) {
   return {
     id: 'yt-dlp',
     capabilities: { directStream: false, completeAudioFile: true, outputFormats: ['mp3'] },
-    timeoutMs: 30_000,
+    timeoutMs: 12_000,
 
     async isAvailable() {
       await resolveExecutable('yt-dlp');
@@ -16,12 +17,11 @@ function createYtDlpProvider({ resolveExecutable, emitMetric = () => {} }) {
 
     prepare(request) {
       const startedAt = performance.now();
-      const temporaryPath = `${request.filePath}.${request.requestId || process.pid}.part.mp3`;
+      const temporaryPath = `${request.filePath}.${randomUUID()}.part.mp3`;
       const args = [
         '--no-playlist',
         '--no-warnings',
         '--newline',
-        '--extractor-args', 'youtube:player_client=android',
         '--format', 'bestaudio/best',
         '--extract-audio',
         '--audio-format', 'mp3',
@@ -53,7 +53,7 @@ function createYtDlpProvider({ resolveExecutable, emitMetric = () => {} }) {
           child.on('error', reject);
           child.on('close', (code) => {
             request.signal?.removeEventListener('abort', onAbort);
-            if (aborted) return;
+            if (aborted) return cleanup();
             if (code === 0 && fs.existsSync(temporaryPath)) {
               try {
                 fs.renameSync(temporaryPath, request.filePath);

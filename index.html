@@ -1,235 +1,48 @@
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: file:; media-src 'self' https: file:; style-src 'self'; script-src 'self'; connect-src https:;" />
-    <title>Seyn</title>
-    <link rel="stylesheet" href="style.css" />
-  </head>
-  <body class="no-now-playing">
-    <div class="app-shell">
-      <aside class="sidebar">
-        <div class="brand-block">
-          <div class="brand-mark" aria-label="Seyn logo">
-            <img src="runtime-assets/seyn-logo.png" alt="" />
-          </div>
-          <div class="brand-copy">
-            <div class="brand-name">Seyn</div>
-            <div class="brand-sub">Music for everyone</div>
-          </div>
-        </div>
-
-        <nav class="nav-menu" aria-label="Main navigation">
-          <button class="nav-item" data-view="home">
-            <span class="nav-icon" data-icon="home"></span>
-            <span>Home</span>
-          </button>
-          <button class="nav-item" data-view="songs">
-            <span class="nav-icon" data-icon="music"></span>
-            <span>Songs</span>
-          </button>
-          <button class="nav-item" data-view="videos">
-            <span class="nav-icon" data-icon="video"></span>
-            <span>Videos</span>
-          </button>
-          <button class="nav-item" data-view="playlists">
-            <span class="nav-icon" data-icon="playlist"></span>
-            <span>Playlists</span>
-          </button>
-          <button class="nav-item active" data-view="liked">
-            <span class="nav-icon" data-icon="heart"></span>
-            <span>Likes</span>
-          </button>
-          <button class="nav-item" data-view="history">
-            <span class="nav-icon" data-icon="clock"></span>
-            <span>History</span>
-          </button>
-          <button class="nav-item" data-view="settings">
-            <span class="nav-icon" data-icon="settings"></span>
-            <span>Settings</span>
-          </button>
-        </nav>
-      </aside>
-
-      <main class="main-panel">
-        <header class="topbar">
-          <div class="search-shell">
-            <span id="searchPrefix" class="search-prefix"></span>
-            <input id="searchInput" type="text" placeholder="Search songs, artists, albums, playlists, videos..." />
-          </div>
-
-          <div class="toolbar">
-            <button id="searchBtn" class="primary-btn">Search</button>
-          </div>
-        </header>
-
-        <div class="content-view active" id="homeView">
-          <div class="page-heading">
-            <h1>Home</h1>
-          </div>
-          <div class="home-panel">
-            <div class="home-section">
-              <h2>Your Music</h2>
-              <div id="homeRecommendations" class="song-list"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="content-view" id="likedView">
-          <div class="page-heading">
-            <h1>Liked Songs</h1>
-          </div>
-          <div id="likedList" class="song-list"></div>
-        </div>
-
-        <div class="content-view" id="songsView">
-          <div class="page-heading">
-            <h1>Songs</h1>
-            <span id="songsCount" class="view-count">0 songs</span>
-          </div>
-          <div id="songsList" class="song-list table-list"></div>
-        </div>
-
-        <div class="content-view" id="videosView">
-          <div class="page-heading">
-            <h1>Videos</h1>
-            <span id="videosCount" class="view-count">0 videos</span>
-          </div>
-          <div id="videosList" class="song-list"></div>
-        </div>
-
-        <div class="content-view" id="searchView">
-          <div class="page-heading">
-            <h1>Search Results</h1>
-            <span id="searchStatus" class="view-count">Ready</span>
-          </div>
-          <div id="searchList" class="song-list"></div>
-        </div>
-
-        <div class="content-view" id="playlistsView">
-          <div class="page-heading">
-            <h1>Playlists</h1>
-          </div>
-          <div id="playlistsList" class="song-list compact"></div>
-        </div>
-
-        <div class="content-view" id="historyView">
-          <div class="page-heading">
-            <h1>History</h1>
-          </div>
-          <div id="historyList" class="song-list compact"></div>
-        </div>
-
-        <div class="content-view" id="settingsView">
-          <div class="page-heading">
-            <h1>Settings</h1>
-          </div>
-          <div class="settings-grid">
-            <div class="settings-card">
-              <h3>Appearance</h3>
-              <label for="themeSetting">Theme</label>
-              <select id="themeSetting" class="settings-select">
-                <option value="dark">Dark</option>
-                <option value="light">Light</option>
-              </select>
-            </div>
-            <div class="settings-card">
-              <h3>Playback</h3>
-              <label>Volume</label>
-              <input id="settingsVolume" type="range" min="0" max="1" step="0.01" value="0.8" />
-              <label class="setting-toggle"><input id="autoReplaySetting" type="checkbox" /> <span>Replay current song</span></label>
-            </div>
-            <div class="settings-card">
-              <h3>Lyrics</h3>
-              <label class="setting-toggle"><input id="syncLyricsSetting" type="checkbox" checked /> <span>Use synchronized lyrics when available</span></label>
-            </div>
-            <div class="settings-card">
-              <h3>Library</h3>
-              <button id="refreshLibraryBtn" class="secondary-btn">Refresh Library</button>
-              <button id="clearHistoryBtn" class="secondary-btn">Clear History</button>
-            </div>
-            <div class="settings-card">
-              <h3>Cache</h3>
-              <button id="clearCacheBtn" class="secondary-btn danger">Clear Cache</button>
-              <div id="cacheInfo" class="cache-info">Ready</div>
-            </div>
-          </div>
-        </div>
-      </main>
-
-      <aside class="detail-panel">
-        <div class="detail-card">
-          <div class="detail-toolbar">
-            <span class="detail-label">Now playing</span>
-          </div>
-          <img id="detailArt" src="https://placehold.co/360x360/1f1f1f/fff?text=Album" alt="album art" />
-          <div class="detail-head">
-            <div id="detailTitle" class="detail-title">Nothing playing</div>
-            <div id="detailArtist" class="detail-artist">No artist</div>
-          </div>
-
-          <div id="lyricsPane">
-            <div class="lyrics-heading">Lyrics</div>
-            <div id="lyricsContent" class="lyrics-area">No lyrics available</div>
-          </div>
-        </div>
-      </aside>
-    </div>
-
-    <footer class="player-bar">
-      <div class="player-left">
-        <img id="nowThumb" src="https://placehold.co/56x56/1f1f1f/fff?text=♫" alt="Now playing" />
-        <div class="player-meta">
-          <div id="nowTitle" class="now-title">Nothing playing</div>
-          <div id="nowArtist" class="now-artist">Select a song</div>
-        </div>
-      </div>
-
-      <div class="player-center">
-        <div class="transport">
-          <button id="prevBtn" class="transport-btn" aria-label="Previous"></button>
-          <button id="playPauseBtn" class="transport-btn primary" aria-label="Play / pause"></button>
-          <button id="nextBtn" class="transport-btn" aria-label="Next"></button>
-          <button id="repeatBtn" class="transport-btn" aria-label="Replay current song" title="Replay current song"></button>
-        </div>
-        <div class="progress-line">
-          <span id="timeCurrent">0:00</span>
-          <input id="seekBar" type="range" min="0" max="100" value="0" />
-          <span id="timeTotal">0:00</span>
-        </div>
-      </div>
-
-      <div class="player-right">
-        <button id="lyricsToggleBtn" class="mini-btn" aria-label="Toggle lyrics" title="Toggle lyrics"></button>
-        <button id="likeBtn" class="mini-btn" aria-label="Like"></button>
-        <button id="muteBtn" class="mini-btn" aria-label="Mute"></button>
-        <input id="volumeBar" type="range" min="0" max="1" step="0.01" value="0.8" />
-      </div>
-    </footer>
-
-    <audio id="player" preload="metadata"></audio>
-    <div id="playlistPickerOverlay" class="playlist-picker-overlay" hidden>
-      <div class="playlist-picker-window" role="dialog" aria-modal="true" aria-labelledby="playlistPickerTitle">
-        <div class="playlist-picker-heading">
-          <div>
-            <h2 id="playlistPickerTitle">Add to playlist</h2>
-            <p id="playlistPickerSong">Choose a playlist for this song.</p>
-          </div>
-          <button id="closePlaylistPicker" class="playlist-picker-close" aria-label="Close">×</button>
-        </div>
-        <div id="playlistPickerList" class="playlist-picker-list"></div>
-        <div class="playlist-picker-create">
-          <input id="playlistPickerName" type="text" placeholder="Create a new playlist" />
-          <button id="createAndAddPlaylist" class="secondary-btn">Create & Add</button>
-        </div>
-        <div class="playlist-picker-actions">
-          <button id="cancelPlaylistPicker" class="secondary-btn">Cancel</button>
-          <button id="confirmPlaylistPicker" class="primary-btn" disabled>Add song</button>
-        </div>
-      </div>
-    </div>
-    <script src="src/shared/playbackPolicy.js"></script>
-    <script src="renderer.js"></script>
-  </body>
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https: file:; media-src 'self' https: file:; style-src 'self'; script-src 'self'; connect-src https:">
+  <title>Seyn</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="playlist.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Seyn</span></div>
+      <nav class="nav-group">
+        <button class="nav-item active" data-route="home"><span data-icon="home"></span>Home</button>
+        <button class="nav-item" data-route="search"><span data-icon="search"></span>Search</button>
+        <button class="nav-item" data-route="library"><span data-icon="library"></span>Library</button>
+      </nav>
+      <div class="nav-divider"></div>
+      <nav class="nav-group">
+        <button class="nav-item" data-route="playlists"><span data-icon="playlist"></span>Playlists</button>
+        <button class="nav-item" data-route="likes"><span data-icon="heart"></span>Likes <em id="likeCount">0</em></button>
+        <button class="nav-item" data-route="history"><span data-icon="history"></span>History</button>
+      </nav>
+      <button class="nav-item settings-link" data-route="settings"><span data-icon="settings"></span>Settings</button>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <div class="search-field"><span data-icon="search" aria-hidden="true"></span><input id="globalSearch" type="search" spellcheck="false" autocomplete="off" placeholder="Search music, artists, videos…" aria-label="Search music"><button id="clearSearch" class="icon-button subtle" aria-label="Clear search" hidden><span data-icon="close"></span></button></div>
+        <div class="top-actions"><button class="icon-button" data-route="settings" aria-label="Open settings"><span data-icon="settings"></span></button></div>
+      </header>
+      <div id="viewRoot" class="view-root"></div>
+    </main>
+    <aside id="contextPanel" class="context-panel" aria-label="Now playing context">
+      <div class="panel-header"><div class="panel-tabs" role="tablist"><button class="panel-tab active" data-panel="lyrics" role="tab" aria-selected="true">Lyrics</button><button class="panel-tab" data-panel="queue" role="tab" aria-selected="false">Queue</button></div><button id="closeContextPanel" class="icon-button panel-close" aria-label="Collapse context panel"><span data-icon="close"></span></button></div>
+      <div id="panelContent" class="panel-content"></div>
+    </aside>
+  </div>
+  <footer class="player-bar" aria-label="Playback controls">
+    <button id="miniPlayer" class="mini-track" aria-label="Open now playing"><img id="miniArt" alt=""><span><strong id="miniTitle">Nothing playing</strong><small id="miniArtist">Select a song</small></span></button>
+    <div class="player-controls"><div class="transport"><button class="transport-button" data-action="shuffle" aria-label="Shuffle"><span data-icon="shuffle"></span></button><button class="transport-button" data-action="previous" aria-label="Previous"><span data-icon="previous"></span></button><button id="playButton" class="play-button" data-action="toggle" aria-label="Play"><span data-icon="play"></span></button><button class="transport-button" data-action="next" aria-label="Next"><span data-icon="next"></span></button><button class="transport-button" data-action="repeat" aria-label="Repeat"><span data-icon="repeat"></span></button></div><div class="progress-row"><span id="elapsed">0:00</span><input id="seek" type="range" min="0" max="100" value="0" aria-label="Seek"><span id="duration">0:00</span></div></div>
+    <div class="player-actions"><button class="icon-button" id="playerLyrics" aria-label="Toggle lyrics"><span data-icon="lyrics"></span></button><button class="icon-button" id="playerQueue" aria-label="Toggle queue"><span data-icon="queue"></span></button><button class="icon-button" id="muteButton" aria-label="Mute"><span data-icon="volume"></span></button><input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume"></div>
+  </footer>
+  <audio id="player" preload="metadata"></audio>
+  <script src="src/shared/playbackPolicy.js"></script><script src="src/renderer/state/store.js"></script><script src="src/renderer/queue/queueModel.js"></script><script src="src/renderer/metadata/metadataController.js"></script><script src="src/renderer/playback/playbackController.js"></script><script src="renderer.js"></script>
+</body>
 </html>

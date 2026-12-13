@@ -12,8 +12,10 @@ const { createYtdlProvider } = require('../providers/ytdlProvider');
 const { createYtDlpProvider } = require('../providers/ytdlpProvider');
 const { validatePlaybackSource } = require('../providers/playbackSourceValidation');
 const { getValidCachedAudioPath } = require('./audioCacheValidation');
+const { createInFlightRequestStore } = require('./inFlightRequestStore');
 
 const CACHE_DIR = path.join(app.getPath('userData'), CACHE_DIR_NAME);
+const PLAYBACK_DEADLINE_MS = 25_000;
 
 const PYTHON_RUNTIME_DIR = path.join(
   app.isPackaged
@@ -45,7 +47,13 @@ const providerRegistry = createProviderRegistry({
 });
 
 const activeDownloads = new Map();
-const activePlaybackSources = new Map();
+const activePlaybackSources = createInFlightRequestStore({
+  onMetric: ({ key, phase }) => emitPerformanceMetric({
+    operation: 'media-source-resolution',
+    phase,
+    videoId: key,
+  }),
+});
 const requestEntries = new Map();
 const activePythonProcesses = new Map();
 
@@ -212,6 +220,9 @@ async function searchYoutube(query, source = 'youtube-music', requestId = '') {
         artist: item.artist || 'Unknown artist',
         duration: item.duration || '0:00',
         thumbnail: item.thumbnail || '',
+        thumbnailMedium: item.thumbnailMedium || item.thumbnail || '',
+        thumbnailLarge: item.thumbnailLarge || item.thumbnail || '',
+        thumbnailVariants: Array.isArray(item.thumbnailVariants) ? item.thumbnailVariants : [],
         videoId: item.videoId || item.id,
         source: 'youtube-music',
         author: item.artist || 'Unknown artist',
@@ -227,6 +238,9 @@ async function searchYoutube(query, source = 'youtube-music', requestId = '') {
       artist: video.author?.name || 'Unknown artist',
       duration: video.timestamp || '0:00',
       thumbnail: video.thumbnail,
+      thumbnailMedium: video.thumbnail,
+      thumbnailLarge: video.thumbnail,
+      thumbnailVariants: [],
       videoId: video.videoId,
       source: source,
       author: video.author?.name || 'Unknown artist',
@@ -251,6 +265,13 @@ function cachedAudioPath(videoId) {
 function thumbPathById(videoId) {
   ensureCacheDir();
   return path.join(CACHE_DIR, `${videoId}.jpg`);
+}
+
+function playbackDeadline(video) {
+  const supplied = Number(video?.deadlineAt);
+  const now = Date.now();
+  if (video?.deadlineAt != null && Number.isFinite(supplied)) return Math.min(supplied, now + PLAYBACK_DEADLINE_MS);
+  return now + PLAYBACK_DEADLINE_MS;
 }
 
 function downloadThumbnail(url, outputPath) {
@@ -282,10 +303,11 @@ function createDownloadEntry(video, filePath) {
     videoId: video.videoId,
     videoUrl: `https://www.youtube.com/watch?v=${video.videoId}`,
     filePath,
+    deadlineAt: playbackDeadline(video),
     signal: controller.signal,
-    abort: () => controller.abort(),
   };
   const entry = {
+    videoId: video.videoId,
     filePath,
     controller,
     consumers: new Set(),
@@ -339,13 +361,18 @@ function cancelDownload(requestId) {
   if (!entry) return false;
   requestEntries.delete(requestId);
   entry.consumers.delete(requestId);
-  if (!entry.settled && entry.consumers.size === 0) entry.controller.abort();
+  if (!entry.settled && entry.consumers.size === 0) {
+    if (activeDownloads.get(entry.videoId) === entry) activeDownloads.delete(entry.videoId);
+    entry.controller.abort();
+  }
   emitPerformanceMetric({ requestId, operation: 'media-preparation', phase: 'cancelled' });
   return true;
 }
 
 function cancelRequest(requestId) {
-  let cancelled = cancelDownload(requestId);
+  const downloadCancelled = cancelDownload(requestId);
+  const sourceCancelled = activePlaybackSources.cancel(requestId);
+  let cancelled = downloadCancelled || sourceCancelled;
   const processes = activePythonProcesses.get(requestId);
   if (processes) {
     for (const child of processes) {
@@ -378,66 +405,48 @@ function resolvePlaybackSource(video) {
     });
     return { type: 'cache-file', path: cachedPath, videoId: video.videoId };
   }
-  const existing = activePlaybackSources.get(video.videoId);
-  if (existing) {
-    existing.consumers.add(requestId);
-    requestEntries.set(requestId, existing);
-    return existing.promise.finally(() => {
-      requestEntries.delete(requestId);
-      existing.consumers.delete(requestId);
-    });
-  }
-
-  const controller = new AbortController();
-  const request = {
-    requestId,
-    videoId: video.videoId,
-    videoUrl: `https://www.youtube.com/watch?v=${video.videoId}`,
-    signal: controller.signal,
-    abort: () => controller.abort(),
-  };
-  const entry = { controller, consumers: new Set([requestId]), settled: false, promise: null };
-  entry.promise = providerRegistry.resolveSource(request)
-    .then((source) => {
-      // The registry returns the provider id with the source; validate the
-      // origin again at the process boundary before exposing it to Chromium.
-      const validatedSource = validatePlaybackSource(source, { directStream: source.providerId === 'ytdl' });
-      emitPerformanceMetric({
-        requestId,
-        operation: 'media-source-resolution',
-        phase: 'completed',
-        videoId: video.videoId,
-        sourceType: validatedSource.type,
-      });
-      return validatedSource;
-    })
-    .catch((error) => {
-      if (error?.code !== 'cancelled') {
-        console.warn('[media-source-resolution]', {
+  return activePlaybackSources.acquire(video.videoId, requestId, ({ setAbort }) => {
+    const controller = new AbortController();
+    setAbort(() => controller.abort());
+    const request = {
+      requestId,
+      videoId: video.videoId,
+      videoUrl: `https://www.youtube.com/watch?v=${video.videoId}`,
+      deadlineAt: playbackDeadline(video),
+      signal: controller.signal,
+    };
+    return providerRegistry.resolveSource(request)
+      .then((source) => {
+        // The registry returns the provider id with the source; validate the
+        // origin again at the process boundary before exposing it to Chromium.
+        const validatedSource = validatePlaybackSource(source, { directStream: source.providerId === 'ytdl' });
+        emitPerformanceMetric({
+          requestId,
+          operation: 'media-source-resolution',
+          phase: 'completed',
           videoId: video.videoId,
-          code: error?.code || 'unknown',
-          message: redactErrorMessage(error?.message || String(error)),
+          sourceType: validatedSource.type,
         });
-      }
-      emitPerformanceMetric({
-        requestId,
-        operation: 'media-source-resolution',
-        phase: error?.code === 'cancelled' ? 'cancelled' : 'error',
-        videoId: video.videoId,
-        errorCode: error?.code || 'unknown',
+        return validatedSource;
+      })
+      .catch((error) => {
+        if (error?.code !== 'cancelled') {
+          console.warn('[media-source-resolution]', {
+            videoId: video.videoId,
+            code: error?.code || 'unknown',
+            message: redactErrorMessage(error?.message || String(error)),
+          });
+        }
+        emitPerformanceMetric({
+          requestId,
+          operation: 'media-source-resolution',
+          phase: error?.code === 'cancelled' ? 'cancelled' : 'error',
+          videoId: video.videoId,
+          errorCode: error?.code || 'unknown',
+        });
+        if (error?.code === 'cancelled') throw error;
+        return null;
       });
-      if (error?.code === 'cancelled') throw error;
-      return null;
-    })
-    .finally(() => {
-      entry.settled = true;
-      if (activePlaybackSources.get(video.videoId) === entry) activePlaybackSources.delete(video.videoId);
-    });
-  activePlaybackSources.set(video.videoId, entry);
-  requestEntries.set(requestId, entry);
-  return entry.promise.finally(() => {
-    requestEntries.delete(requestId);
-    entry.consumers.delete(requestId);
   });
 }
 
@@ -476,7 +485,7 @@ function downloadAudio(video) {
   entry.consumers.add(consumerId);
   requestEntries.set(consumerId, entry);
   return entry.promise.finally(() => {
-    requestEntries.delete(consumerId);
+    if (requestEntries.get(consumerId) === entry) requestEntries.delete(consumerId);
     entry.consumers.delete(consumerId);
   });
 }

@@ -1,4 +1,6 @@
 const imageCache = new Map();
+// The colour engine caches palettes. Only share images while loads overlap.
+const MAX_PENDING_IMAGES = 16;
 
 function imageKey(source) {
   if (typeof source === 'string') return source;
@@ -15,10 +17,10 @@ function loadImage(source, imageFactory = () => new Image()) {
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error(`artwork failed to load: ${source}`));
     image.src = source;
-  }).catch((error) => {
-    imageCache.delete(source);
-    throw error;
+  }).finally(() => {
+    if (imageCache.get(source) === promise) imageCache.delete(source);
   });
+  if (imageCache.size >= MAX_PENDING_IMAGES) imageCache.delete(imageCache.keys().next().value);
   imageCache.set(source, promise);
   return promise;
 }

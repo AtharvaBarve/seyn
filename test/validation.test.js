@@ -16,6 +16,7 @@ test('normalizes settings and clamps volume', () => {
   assert.equal(settings.theme, 'dark');
   assert.deepEqual(settings.liked, ['abc']);
   assert.equal(settings.schemaVersion, 1);
+  assert.equal(normalizeSettings({ theme: 'oled' }).theme, 'oled');
 });
 
 test('merges only supported settings fields', () => {

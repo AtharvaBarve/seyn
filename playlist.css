@@ -1,0 +1,51 @@
+#playlistDialog {
+  width: min(420px, 90vw);
+  max-height: 85vh;
+  margin: auto;
+  padding: 24px;
+  border: 1px solid var(--outline);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+#playlistDialog::backdrop { background: rgb(0 0 0 / 52%); }
+#playlistDialog h2 { margin: 0 0 18px; font-size: 21px; }
+#playlistDialog form, .playlist-tools, .playlist-actions { display: flex; align-items: center; gap: 8px; }
+#playlistDialog input, #playlistDialog button {
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+#playlistDialog input { min-width: 0; flex: 1; border: 1px solid var(--outline); }
+#playlistDialog [data-create-playlist], #playlistDialog [data-confirm-delete] {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+#playlistDialog [data-playlist-cancel] { margin-top: 12px; background: transparent; }
+.playlist-choices { display: grid; gap: 4px; max-height: 40vh; overflow: auto; padding: 5px; margin: -5px -5px 14px; }
+.playlist-choices button { text-align: left; }
+.playlist-tools { justify-content: space-between; margin-bottom: 20px; }
+.playlist-detail .view-title { overflow-wrap: anywhere; }
+.playlist-detail .track-row { grid-template-columns: 24px 48px minmax(0, 1fr) 48px 32px 32px auto; gap: 6px; }
+.playlist-actions { gap: 2px; }
+.playlist-actions button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+}
+[data-playlist-up] svg { transform: rotate(180deg); }
+[data-playlist-back] svg { transform: rotate(90deg); }
+#playlistDialog button:enabled:hover, .playlist-actions button:enabled:hover { background: var(--primary); color: var(--on-primary); cursor: pointer; }
+#playlistDialog button:disabled, .playlist-actions button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 1080px) {
+  .playlist-detail .track-row { grid-template-columns: 22px 44px minmax(0, 1fr) 32px 32px auto; }
+  .playlist-detail .track-row .duration { display: none; }
+}

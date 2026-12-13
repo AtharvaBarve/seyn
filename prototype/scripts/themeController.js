@@ -9,6 +9,8 @@ export function applyTheme(document, palette, mode = 'dark') {
     '--primary-container': selected.primaryContainer,
     '--on-primary-container': selected.onPrimaryContainer,
     '--secondary': selected.secondary,
+    '--selected': `color-mix(in srgb, ${selected.primaryContainer} 78%, transparent)`,
+    '--accent': selected.primary,
     '--glow': palette.glow,
     '--glow-2': palette.glow2,
     '--artwork-source': palette.source,
@@ -21,18 +23,22 @@ export function applyTheme(document, palette, mode = 'dark') {
 export function createThemeController({ document, engine, apply = applyTheme } = {}) {
   let requestToken = 0;
   let currentPalette;
+  let currentMode = 'dark';
   return {
     get palette() { return currentPalette; },
-    async applyArtwork(source, mode = 'dark') {
+    async applyArtwork(source, mode = currentMode) {
+      currentMode = mode;
       const token = ++requestToken;
       const result = await engine.extractArtwork(source);
       if (token !== requestToken) return { ...result, stale: true, applied: false };
       currentPalette = result.palette;
-      apply(document, currentPalette, mode);
+      apply(document, currentPalette, currentMode);
       return { ...result, stale: false, applied: true };
     },
     applyMode(mode = 'dark') {
-      if (currentPalette) apply(document, currentPalette, mode);
+      currentMode = mode;
+      currentPalette ??= engine.extractPixels(new Uint8ClampedArray(0));
+      apply(document, currentPalette, currentMode);
       return currentPalette;
     },
     cancel() { requestToken += 1; },

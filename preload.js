@@ -1,8 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  searchYouTube: (query, source = 'youtube-music', requestId = '', category = 'search') => ipcRenderer.invoke('search-youtube', query, source, requestId, category),
-  getLyrics: (videoId, source = 'youtube-music', requestId = '') => ipcRenderer.invoke('get-lyrics', videoId, source, requestId),
+  searchYouTube: (query, source = 'youtube-music', requestId = '', category = 'search', detailed = false) => ipcRenderer.invoke('search-youtube', query, source, requestId, category, detailed),
+  getLyrics: (videoId, source = 'youtube-music', requestId = '', detailed = false) => ipcRenderer.invoke('get-lyrics', videoId, source, requestId, detailed),
+  setCurrentVideoId: (id = '') => ipcRenderer.invoke('set-current-video-id', id),
   downloadAudio: (video) => ipcRenderer.invoke('download-audio', video),
   resolvePlaybackSource: (video) => ipcRenderer.invoke('resolve-playback-source', video),
   cancelDownload: (requestId) => ipcRenderer.invoke('cancel-download', requestId),

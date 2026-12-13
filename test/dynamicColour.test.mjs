@@ -4,6 +4,43 @@ import fs from 'node:fs/promises';
 import { createColourEngine, extractPaletteFromPixels, FALLBACK_SEED } from '../prototype/scripts/colourEngine.js';
 import { contrastRatio, passesContrast } from '../prototype/scripts/colourContrast.js';
 import { createThemeController } from '../prototype/scripts/themeController.js';
+import { sampleArtwork, clearArtworkImageCache } from '../prototype/scripts/artworkSampler.js';
+
+test('mode applies before artwork and persists when mode is omitted', async () => {
+  const document = { documentElement: { dataset: {}, style: { setProperty() {} } } };
+  const engine = createColourEngine({ sampler: async () => ({ pixels: solidPixels(30, 80, 130) }) });
+  const controller = createThemeController({ document, engine });
+  controller.applyMode('light');
+  assert.equal(document.documentElement.dataset.theme, 'light');
+  await controller.applyArtwork('first');
+  assert.equal(document.documentElement.dataset.theme, 'light');
+});
+
+test('a pending extraction uses the latest mode with the new palette', async () => {
+  const engine = createColourEngine({ sampler: async () => ({ pixels: solidPixels(30, 80, 130) }) });
+  const applied = [];
+  const controller = createThemeController({ engine, apply: (_, palette, mode) => applied.push({ palette, mode }) });
+  const pending = controller.applyArtwork('first', 'dark');
+  controller.applyMode('oled');
+  const result = await pending;
+  assert.deepEqual(applied.at(-1), { palette: result.palette, mode: 'oled' });
+});
+
+test('sampler shares concurrent loads and releases decoded images after sampling', async (t) => {
+  t.after(clearArtworkImageCache);
+  let loads = 0;
+  const options = {
+    imageFactory: () => ({ set src(value) { loads++; queueMicrotask(() => this.onload()); } }),
+    canvasFactory: () => ({ getContext: () => ({
+      clearRect() {}, drawImage() {}, getImageData: () => ({ data: solidPixels(10, 20, 30) }),
+    }) }),
+  };
+  const sample = () => sampleArtwork('shared', options);
+  await Promise.all([sample(), sample()]);
+  assert.equal(loads, 1);
+  await sample();
+  assert.equal(loads, 2);
+});
 
 function solidPixels(r, g, b, count = 64) {
   const pixels = new Uint8ClampedArray(count * 4);

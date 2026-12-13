@@ -18,6 +18,8 @@ ViTune and its source code, assets, trademarks, and license remain the property 
 
 The exact JavaScript dependency versions are recorded in `package-lock.json`. Review each dependency’s published license before redistributing a packaged build. Runtime integrations may invoke FFmpeg, `yt-dlp`, Python, `ytmusicapi`, YouTube, or YouTube Music; those tools and services have their own licenses and terms of use.
 
+`@material/material-color-utilities@0.4.0` is distributed under the Apache License 2.0. Its license text is included in the installed package and its exact registry integrity is recorded in `package-lock.json`.
+
 ## Project-owned work
 
 Original Seyn source code and project-authored assets are reserved under `LICENSE`. The supplied Seyn logo is used as the application branding asset.

@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const fs = require('fs');
 const { performance } = require('perf_hooks');
 const ytdlDefault = require('@distube/ytdl-core');
@@ -12,7 +13,7 @@ function createYtdlProvider({ resolveExecutable, ytdl = ytdlDefault, ffmpeg = ff
       completeAudioFile: true,
       outputFormats: ['audio/mpeg', 'audio/mp4', 'audio/webm', 'audio/ogg'],
     },
-    timeoutMs: 20_000,
+    timeoutMs: 12_000,
 
     async isAvailable() {
       // Direct playback does not require FFmpeg. The complete-file fallback
@@ -25,14 +26,20 @@ function createYtdlProvider({ resolveExecutable, ytdl = ytdlDefault, ffmpeg = ff
       if (request.signal?.aborted) {
         throw new ProviderError('cancelled', 'Playback provider cancelled', { providerId: 'ytdl' });
       }
-      if (typeof ytdl?.Ytdl !== 'function') {
+      if (typeof ytdl?.Ytdl !== 'function' && typeof ytdl?.getInfo !== 'function') {
         throw new ProviderError('unavailable', 'Direct playback API is unavailable', { providerId: 'ytdl' });
       }
 
-      const client = new ytdl.Ytdl();
-      const info = await client.getInfo(request.videoUrl, { signal: request.signal });
+      const classApi = typeof ytdl?.Ytdl === 'function';
+      const client = classApi ? new ytdl.Ytdl() : null;
+      const info = classApi
+        ? await client.getInfo(request.videoUrl, { signal: request.signal })
+        : await ytdl.getInfo(request.videoUrl, { signal: request.signal });
       const formats = Array.isArray(info?.formats) ? info.formats : [];
-      const compatible = formats
+      const selected = !classApi && typeof ytdl.chooseFormat === 'function'
+        ? [ytdl.chooseFormat(formats, { quality: 'highestaudio', filter: 'audioonly' })]
+        : formats;
+      const compatible = selected
         .filter((format) => format?.hasAudio && !format?.hasVideo && format.url)
         .filter((format) => /^(audio\/(mpeg|mp4|webm|ogg|aac)|video\/webm)/i.test(format.mimeType || ''))
         .sort((a, b) => (b.audioBitrate || b.bitrate || 0) - (a.audioBitrate || a.bitrate || 0));
@@ -61,7 +68,7 @@ function createYtdlProvider({ resolveExecutable, ytdl = ytdlDefault, ffmpeg = ff
 
     prepare(request) {
       const startedAt = performance.now();
-      const temporaryPath = `${request.filePath}.${request.requestId || process.pid}.part`;
+      const temporaryPath = `${request.filePath}.${randomUUID()}.part`;
       let stream;
       let command;
       let aborted = false;
@@ -89,6 +96,7 @@ function createYtdlProvider({ resolveExecutable, ytdl = ytdlDefault, ffmpeg = ff
           } else if (typeof ytdl?.Ytdl === 'function') {
             const client = new ytdl.Ytdl();
             const info = await client.getInfo(request.videoUrl, { signal: request.signal });
+            if (aborted) return;
             emitMetric({
               requestId: request.requestId,
               operation: 'provider-resolution',
@@ -117,7 +125,7 @@ function createYtdlProvider({ resolveExecutable, ytdl = ytdlDefault, ffmpeg = ff
             .format('mp3')
             .on('end', () => {
               request.signal?.removeEventListener('abort', onAbort);
-              if (aborted) return;
+              if (aborted) return cleanup();
               try {
                 fs.renameSync(temporaryPath, request.filePath);
                 emitMetric({
