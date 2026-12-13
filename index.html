@@ -7,8 +7,16 @@
   <title>Seyn</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="playlist.css">
+  <link rel="stylesheet" href="window-layout.css">
 </head>
 <body>
+  <div class="window-titlebar" hidden>
+    <div class="window-controls" role="group" aria-label="Window controls">
+      <button type="button" data-window="close" aria-label="Close window" title="Close window"><span aria-hidden="true">×</span></button>
+      <button type="button" data-window="minimize" aria-label="Minimize window" title="Minimize window"><span aria-hidden="true">−</span></button>
+      <button type="button" data-window="toggleMaximize" aria-label="Maximize window" title="Maximize window"><span aria-hidden="true">+</span></button>
+    </div>
+  </div>
   <div class="app-shell">
     <aside class="sidebar" aria-label="Primary navigation">
       <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Seyn</span></div>
@@ -43,6 +51,7 @@
     <div class="player-actions"><button class="icon-button" id="playerLyrics" aria-label="Toggle lyrics"><span data-icon="lyrics"></span></button><button class="icon-button" id="playerQueue" aria-label="Toggle queue"><span data-icon="queue"></span></button><button class="icon-button" id="muteButton" aria-label="Mute"><span data-icon="volume"></span></button><input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume"></div>
   </footer>
   <audio id="player" preload="metadata"></audio>
+  <script src="src/renderer/windowControls.js"></script>
   <script src="src/shared/playbackPolicy.js"></script><script src="src/renderer/state/store.js"></script><script src="src/renderer/queue/queueModel.js"></script><script src="src/renderer/metadata/metadataController.js"></script><script src="src/renderer/playback/playbackController.js"></script><script src="renderer.js"></script>
 </body>
 </html>

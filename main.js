@@ -1,5 +1,7 @@
 const { app, BrowserWindow, ipcMain, Menu } = require('electron');
 const path = require('path');
+const { pathToFileURL } = require('node:url');
+const { registerWindowControls } = require('./src/main/ipc/windowControls');
 const { searchYoutube, getLyricsFromVideo, resolvePlaybackSource, downloadAudio, cancelDownload, cancelRequest, getActiveCachePaths, CACHE_DIR, audioPathById, thumbPathById } = require('./src/main/services/youtubeService');
 const { scanMusicFolder } = require('./src/main/services/libraryService');
 const { createSettingsService } = require('./src/main/services/settingsService');
@@ -8,6 +10,8 @@ const { createMetadataService } = require('./src/main/services/metadataService')
 const { registerIpcHandlers } = require('./src/main/ipc/registerIpcHandlers');
 
 let mainWindow;
+const entryPage = path.join(__dirname, 'index.html');
+const customTitleBar = process.platform === 'linux' && !app.commandLine.hasSwitch('seyn-native-title-bar');
 
 if (process.platform === 'linux' && process.getuid && process.getuid() === 0) {
   app.commandLine.appendSwitch('no-sandbox');
@@ -17,8 +21,9 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
-    minWidth: 1024,
-    minHeight: 700,
+    minWidth: 640,
+    minHeight: 540,
+    ...(customTitleBar ? { titleBarStyle: 'hidden' } : {}),
     backgroundColor: '#000000',
     icon: path.join(__dirname, 'assets', 'seyn-logo.png'),
     webPreferences: {
@@ -27,11 +32,20 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
-  mainWindow.loadFile(path.join(__dirname, 'index.html'));
+  if (customTitleBar) {
+    const win = mainWindow;
+    const publish = () => {
+      if (!win.isDestroyed()) win.webContents.send('window-controls:state', win.isMaximized());
+    };
+    win.on('maximize', publish);
+    win.on('unmaximize', publish);
+  }
+  mainWindow.loadFile(entryPage);
 }
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  registerWindowControls(ipcMain, () => customTitleBar ? mainWindow : null, pathToFileURL(entryPage).href);
   createWindow();
   const configuredCacheLimit = Number(process.env.SEYN_CACHE_MAX_BYTES);
   const cache = createCacheService(CACHE_DIR, {

@@ -1,5 +1,17 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+contextBridge.exposeInMainWorld('seynWindow', {
+  state: () => ipcRenderer.invoke('window-controls:action', 'state'),
+  minimize: () => ipcRenderer.invoke('window-controls:action', 'minimize'),
+  toggleMaximize: () => ipcRenderer.invoke('window-controls:action', 'toggle-maximize'),
+  close: () => ipcRenderer.invoke('window-controls:action', 'close'),
+  onMaximized: (callback) => {
+    const listener = (_, maximized) => callback(maximized);
+    ipcRenderer.on('window-controls:state', listener);
+    return () => ipcRenderer.removeListener('window-controls:state', listener);
+  },
+});
+
 contextBridge.exposeInMainWorld('electronAPI', {
   searchYouTube: (query, source = 'youtube-music', requestId = '', category = 'search', detailed = false) => ipcRenderer.invoke('search-youtube', query, source, requestId, category, detailed),
   getLyrics: (videoId, source = 'youtube-music', requestId = '', detailed = false) => ipcRenderer.invoke('get-lyrics', videoId, source, requestId, detailed),

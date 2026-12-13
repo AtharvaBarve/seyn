@@ -59,6 +59,7 @@ const els = {
   volume: document.getElementById('volume'), mute: document.getElementById('muteButton'), likeCount: document.getElementById('likeCount'),
 };
 const api = window.electronAPI;
+const compactContext = matchMedia('(max-width: 1100px)');
 const metadata = window.SeynMetadata.createMetadataController({ api, onMetric: emitPerformanceMetric });
 let themeController = null;
 let playback;
@@ -116,7 +117,7 @@ function nowView() {
   if (!song) return `<section class="view">${viewHeading('Now playing', 'Nothing playing', 'Choose a song from your library or search.')}</section>`;
   const status = state.playbackStatus === 'preparing' ? '<div class="playback-status buffering-indicator">Preparing playback…</div>' : state.playbackError ? `<div class="playback-status playback-error">${escapeHtml(state.playbackError)}</div>` : '';
   const artwork = artworkSources(song);
-  return `<section class="view"><div class="now-playing"><button class="collapse-now" data-collapse-now aria-label="Collapse Now Playing">${icon('down')}<span>Back to ${escapeHtml(state.previousView)}</span></button><div class="now-center"><div class="hero-art-wrap"><img class="hero-art" src="${escapeHtml(artwork.low)}" data-highres="${escapeHtml(artwork.high !== artwork.low ? artwork.high : '')}" alt="Album artwork for ${escapeHtml(song.title || 'track')}" loading="eager" decoding="async"></div><div class="now-copy"><div class="now-title-row"><h1 class="now-title">${escapeHtml(song.title || 'Untitled')}</h1><div class="identity-actions"><button class="icon-action ${state.liked.includes(trackKey(song)) ? 'active' : ''}" data-like="${escapeHtml(trackKey(song))}" aria-label="Like track">${icon('heart')}</button><button class="icon-action" data-add-playlist="${escapeHtml(trackKey(song))}" aria-label="More track actions">${icon('more')}</button></div></div><p class="now-artist">${escapeHtml(song.artist || 'Unknown artist')} ${song.album ? `<span class="muted">· ${escapeHtml(song.album)}</span>` : ''}</p><div class="now-progress"><input id="heroSeek" type="range" min="0" max="${Math.max(1, state.duration || durationSeconds(song))}" value="${state.position}" aria-label="Seek current song"><div class="progress-labels"><span>${formatTime(state.position)}</span><span>${formatTime(state.duration || durationSeconds(song))}</span></div></div><div class="hero-transport"><button class="transport-button ${state.queue.shuffle ? 'active' : ''}" data-action="shuffle" aria-label="Shuffle">${icon('shuffle')}</button><button class="transport-button" data-action="previous" aria-label="Previous">${icon('previous')}</button><button class="play-button" data-action="toggle" aria-label="${state.playing ? 'Pause' : 'Play'}">${icon(state.playing ? 'pause' : 'play')}</button><button class="transport-button" data-action="next" aria-label="Next">${icon('next')}</button><button class="transport-button ${state.queue.repeat !== 'off' ? 'active' : ''}" data-action="repeat" aria-label="Repeat">${icon('repeat')}</button></div><div class="expanded-volume"><button class="icon-button" data-action="mute" aria-label="${state.muted ? 'Unmute' : 'Mute'}">${icon(state.muted ? 'mute' : 'volume')}</button><input id="expandedVolume" type="range" min="0" max="1" step="0.01" value="${state.muted ? 0 : state.volume}" aria-label="Expanded volume"></div>${status}</div></div></div></section>`;
+  return `<section class="view"><div class="now-playing"><button class="collapse-now" data-collapse-now aria-label="Collapse Now Playing">${icon('down')}<span>Back to ${escapeHtml(state.previousView)}</span></button><div class="now-center"><div class="hero-art-wrap"><img class="hero-art" src="${escapeHtml(artwork.low)}" data-highres="${escapeHtml(artwork.high !== artwork.low ? artwork.high : '')}" alt="Album artwork for ${escapeHtml(song.title || 'track')}" loading="eager" decoding="async"></div><div class="now-copy"><div class="now-title-row"><h1 class="now-title">${escapeHtml(song.title || 'Untitled')}</h1><div class="identity-actions"><button class="icon-action ${state.liked.includes(trackKey(song)) ? 'active' : ''}" data-like="${escapeHtml(trackKey(song))}" aria-label="Like track">${icon('heart')}</button><button class="icon-action" data-add-playlist="${escapeHtml(trackKey(song))}" aria-label="More track actions">${icon('more')}</button></div></div><p class="now-artist">${escapeHtml(song.artist || 'Unknown artist')} ${song.album ? `<span class="muted">· ${escapeHtml(song.album)}</span>` : ''}</p><div class="now-progress"><input id="heroSeek" type="range" min="0" max="${Math.max(1, state.duration || durationSeconds(song))}" value="${state.position}" aria-label="Seek current song"><div class="progress-labels"><span>${formatTime(state.position)}</span><span>${formatTime(state.duration || durationSeconds(song))}</span></div></div><div class="hero-transport"><button class="transport-button ${state.queue.shuffle ? 'active' : ''}" data-action="shuffle" aria-label="Shuffle">${icon('shuffle')}</button><button class="transport-button" data-action="previous" aria-label="Previous">${icon('previous')}</button><button class="play-button" data-action="toggle" aria-label="${state.playing ? 'Pause' : 'Play'}">${icon(state.playing ? 'pause' : 'play')}</button><button class="transport-button" data-action="next" aria-label="Next">${icon('next')}</button><button class="transport-button ${state.queue.repeat !== 'off' ? 'active' : ''}" data-action="repeat" aria-label="Repeat">${icon('repeat')}</button></div><div class="expanded-volume"><button class="icon-button" data-action="mute" aria-label="${state.muted ? 'Unmute' : 'Mute'}">${icon(state.muted ? 'mute' : 'volume')}</button><input id="expandedVolume" type="range" min="0" max="1" step="0.01" value="${state.muted ? 0 : state.volume}" aria-label="Expanded volume"></div><div class="now-panel-actions"><button data-context="lyrics" aria-controls="contextPanel">${icon('lyrics')} Lyrics</button><button data-context="queue" aria-controls="contextPanel">${icon('queue')} Queue</button></div>${status}</div></div></div></section>`;
 }
 function searchView() {
   return `<section class="view search-view">${viewHeading('', 'Search', state.searchStatus === 'loading' ? 'Searching…' : state.searchStatus === 'error' ? 'Search unavailable' : `${state.searchResults.length} results`)}<div class="category-tabs"><button class="category-tab ${state.searchCategory === 'songs' ? 'active' : ''}" data-category="songs">Songs</button><button class="category-tab ${state.searchCategory === 'videos' ? 'active' : ''}" data-category="videos">Videos</button></div>${state.searchStatus === 'loading' ? '<div class="loading">Searching…</div>' : state.searchStatus === 'error' ? '<div class="error-state"><div><strong>Search could not be completed</strong><br><button class="retry-button" data-retry-search>Try again</button></div></div>' : state.searchResults.length ? rowList(state.searchResults) : `<div class="empty"><div><strong>${state.searchStatus === 'ready' ? 'No results found' : 'Search for a song, artist or video'}</strong><span>${state.searchStatus === 'ready' ? 'Try a different spelling or category.' : 'Press Enter to search.'}</span></div></div>`}</section>`;
@@ -164,6 +165,11 @@ function promoteExpandedArtwork() {
   preload.src = highResolution;
 }
 function renderPanel() {
+  document.querySelector('.workspace').inert = compactContext.matches && state.panelOpen;
+  for (const button of document.querySelectorAll('[data-context], #playerLyrics, #playerQueue')) {
+    const panel = button.dataset.context || (button.id === 'playerLyrics' ? 'lyrics' : 'queue');
+    button.setAttribute('aria-expanded', String(state.panelOpen && state.panel === panel));
+  }
   els.panel.inert = !state.panelOpen;
   els.panel.classList.toggle('open', state.panelOpen);
   els.panel.classList.toggle('collapsed', !state.panelOpen);
@@ -388,8 +394,35 @@ function collectionFor(button) {
 function nextTrack() { const next = state.queue.next(); if (next) playEntry(next); else { els.player.pause(); state.playing = false; state.playbackStatus = 'ended'; renderPlayer(); } }
 function previousTrack() { const previous = state.queue.previous(); if (previous) playEntry(previous); }
 function updateTheme(source = artworkSources(state.currentSong || {}).high) { if (!themeController) return; themeController.cancel(); themeController.applyArtwork(source || FALLBACK_ART, state.theme).then((result) => { if (!result?.stale) { state.palette = result.palette; } }).catch(() => {}); }
-function navigate(route) { if (route === 'now' && state.currentView !== 'now') { state.previousView = state.currentView; state.panelOpen = true; } state.currentView = route === 'collapse-now' ? state.previousView : route; render(); if (route === 'search') els.search.focus(); }
+function navigate(route) {
+  if (route === 'now' && state.currentView !== 'now') {
+    state.previousView = state.currentView;
+    state.panelOpen = Boolean(state.currentSong) && !compactContext.matches;
+  } else if (compactContext.matches) {
+    state.panelOpen = false;
+  }
+  state.currentView = route === 'collapse-now' ? state.previousView : route;
+  render();
+  if (route === 'search') els.search.focus();
+}
 function setPanel(panel) { state.panel = panel; state.panelOpen = true; renderPanel(); }
+let contextTrigger;
+function closePanel() {
+  state.panelOpen = false;
+  renderPanel();
+  const fallback = state.currentView === 'now'
+    ? els.root.querySelector('[data-context="' + state.panel + '"]')
+    : document.getElementById(state.panel === 'lyrics' ? 'playerLyrics' : 'playerQueue');
+  (contextTrigger?.isConnected && contextTrigger.offsetWidth ? contextTrigger : fallback)?.focus();
+}
+function togglePanel(panel, trigger) {
+  contextTrigger = trigger;
+  if (state.panelOpen && state.panel === panel) closePanel();
+  else {
+    setPanel(panel);
+    els.panel.querySelector('.panel-tab.active')?.focus();
+  }
+}
 
 function bindQueue() {
   for (const button of els.panelContent.querySelectorAll('[draggable="true"] [data-play-queue]')) {
@@ -433,6 +466,9 @@ function bindQueue() {
   els.panelContent.querySelectorAll('.queue-row[draggable="true"]').forEach((row) => { row.addEventListener('dragstart', () => { draggedQueueEntry = row.dataset.queueEntry; row.classList.add('dragging'); }); row.addEventListener('dragend', () => row.classList.remove('dragging')); row.addEventListener('dragover', (event) => event.preventDefault()); row.addEventListener('drop', (event) => { event.preventDefault(); const from = state.queue.items.findIndex((item) => item.entryId === draggedQueueEntry); const to = state.queue.items.findIndex((item) => item.entryId === row.dataset.queueEntry); if (state.queue.move(from, to)) renderPanel(); }); });
 }
 function bindView() {
+  els.root.querySelectorAll('[data-context]').forEach(button => {
+    button.addEventListener('click', () => togglePanel(button.dataset.context, button));
+  });
   els.root.querySelectorAll('[data-route]').forEach((button) => button.addEventListener('click', () => navigate(button.dataset.route)));
   els.root.querySelectorAll('[data-play]').forEach((button) => button.addEventListener('click', () => playSong(findSong(button.dataset.play), collectionFor(button))));
   els.root.querySelectorAll('[data-like]').forEach((button) => button.addEventListener('click', (event) => { event.stopPropagation(); toggleLike(findSong(button.dataset.like)); }));
@@ -475,6 +511,18 @@ function bindView() {
 function toggleMute() { state.muted = !state.muted; els.player.volume = state.muted ? 0 : state.volume; renderPlayer(); }
 
 function bindGlobal() {
+  compactContext.addEventListener('change', () => {
+    const hadContextFocus = els.panel.contains(document.activeElement);
+    if (compactContext.matches && state.panelOpen) {
+      if (hadContextFocus) closePanel();
+      else { state.panelOpen = false; renderPanel(); }
+    } else renderPanel();
+  });
+  for (const button of document.querySelectorAll('.nav-item')) {
+    const label = button.textContent.trim().replace(/\s*\d+$/, '');
+    button.title = label;
+    button.setAttribute('aria-label', label);
+  }
   document.querySelectorAll('[data-route]').forEach((button) => button.addEventListener('click', () => navigate(button.dataset.route)));
   document.querySelectorAll('.panel-tab').forEach((button) => button.addEventListener('click', () => setPanel(button.dataset.panel)));
   document.querySelectorAll('[data-action="toggle"]').forEach((button) => button.addEventListener('click', () => playback.toggle()));
@@ -483,9 +531,12 @@ function bindGlobal() {
   document.querySelectorAll('[data-action="shuffle"]').forEach((button) => button.addEventListener('click', () => { state.queue.setShuffle(!state.queue.shuffle); render(); }));
   document.querySelectorAll('[data-action="repeat"]').forEach((button) => button.addEventListener('click', () => { const next = state.queue.repeat === 'off' ? 'one' : state.queue.repeat === 'one' ? 'all' : 'off'; state.queue.setRepeat(next); state.autoReplay = next === 'one'; saveSettings({ autoReplay: state.autoReplay }); render(); }));
   document.getElementById('miniPlayer').addEventListener('click', () => navigate('now'));
-  document.getElementById('playerLyrics').addEventListener('click', () => setPanel('lyrics'));
-  document.getElementById('playerQueue').addEventListener('click', () => setPanel('queue'));
-  document.getElementById('closeContextPanel')?.addEventListener('click', () => { state.panelOpen = false; renderPanel(); });
+  document.getElementById('playerLyrics').addEventListener('click', event => togglePanel('lyrics', event.currentTarget));
+  document.getElementById('playerQueue').addEventListener('click', event => togglePanel('queue', event.currentTarget));
+  document.getElementById('closeContextPanel').addEventListener('click', closePanel);
+  els.panel.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); closePanel(); }
+  });
   document.getElementById('muteButton').addEventListener('click', toggleMute);
   els.seek.addEventListener('input', () => { playback.seek(Number(els.seek.value)); });
   els.volume.addEventListener('input', () => { playback.volume(els.volume.value); saveSettings({ volume: state.volume }); renderPlayer(); });

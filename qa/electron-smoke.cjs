@@ -83,9 +83,9 @@ app.once('browser-window-created', (_, win) => {
       await click('[data-open-playlist]')
       await click('[data-playlist-down="0"]')
       await shot('mix')
-      const overlap = await js("document.querySelector('.playlist-actions').getBoundingClientRect().right - els.panel.getBoundingClientRect().left")
-      log('overlap', overlap)
-      assert.ok(overlap <= 0)
+      assert.ok(await js(`!document.querySelector('.workspace').inert &&
+        (els.panel.inert || document.querySelector('.playlist-actions').getBoundingClientRect().right <=
+          els.panel.getBoundingClientRect().left)`))
       assert.equal(await js('api.getSettings().then(s=>s.playlists[0].songs[0].title)'), 'Beta')
       await click('[data-playlist-remove="1"]')
       await click('[data-playlist-back]')
