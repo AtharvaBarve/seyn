@@ -17,7 +17,9 @@ async function until(read, message, attempts = 300) {
 }
 
 async function run() {
-  const [executable, fixtures, ...launchFlags] = process.argv.slice(2);
+  const [executable, fixtures, ...flags] = process.argv.slice(2);
+  const testPlaylists = flags.includes('--qa-playlists');
+  const launchFlags = flags.filter((flag) => flag !== '--qa-playlists');
   const nativeTitleBar = launchFlags.includes('--seyn-native-title-bar');
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'seyn-packaged-'));
   fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({
@@ -105,6 +107,19 @@ async function run() {
       'Packaged Settings did not save');
     assert.equal(await js('document.documentElement.dataset.theme'), 'light');
     assert.notEqual(await js('getComputedStyle(document.documentElement).getPropertyValue("--primary")'), artworkAccent);
+    if (testPlaylists) {
+      await click('.nav-item[data-route="playlists"]');
+      await until(() => js('!!document.querySelector("#reactView [data-new-playlist]")'), 'Packaged React Playlists did not mount');
+      await click('[data-new-playlist]');
+      await js('playlistName.value = "Packaged playlist"; playlistName.form.requestSubmit()');
+      await until(() => js('!!document.querySelector("#reactView [data-open-playlist]")'), 'Packaged playlist was not created');
+      await click('#reactView [data-open-playlist]');
+      await until(() => js('!!document.querySelector("#reactView .playlist-detail")'), 'Packaged detail did not mount');
+      await click('[data-delete-playlist]');
+      await click('[data-confirm-delete]');
+      await until(() => js('window.electronAPI.getSettings().then(settings => settings.playlists.length === 0)'),
+        'Packaged playlist deletion did not persist');
+    }
     await call('Emulation.setDeviceMetricsOverride', { width: 820, height: 680, deviceScaleFactor: 1, mobile: false });
     await until(() => js('innerWidth === 820 && compactContext.matches'), 'Compact viewport did not settle');
     await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
@@ -114,7 +129,7 @@ async function run() {
     assert.equal(await js('document.querySelector(".workspace").inert'), false);
     assert.equal(await js(`player === audioBeforeSettings && !player.paused && player.currentTime >= ${position}`), true);
     await call('Runtime.evaluate', { expression: 'setTimeout(() => window.close(), 10)' });
-    console.log(`Packaged Settings passed (${nativeTitleBar ? 'native title bar' : 'custom title bar'})`);
+    console.log(`Packaged ${testPlaylists ? 'Settings and Playlists' : 'Settings'} passed (${nativeTitleBar ? 'native title bar' : 'custom title bar'})`);
   } catch (error) {
     console.error(log);
     throw error;

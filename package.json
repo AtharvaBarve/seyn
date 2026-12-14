@@ -11,7 +11,7 @@
     "prestart": "npm run build:renderer",
     "start": "electron .",
     "test": "node --test",
-    "check": "node --check main.js && node --check preload.js && node --check renderer.js && node --check src/renderer/settings/settingsActions.js",
+    "check": "node --check main.js && node --check preload.js && node --check renderer.js && node --check src/renderer/settings/settingsActions.js && node --check src/renderer/playlists/playlistActions.js",
     "typecheck": "tsc -p tsconfig.renderer.json",
     "build:renderer": "vite build && node --check renderer-build/react-views.js",
     "prebuild": "npm run build:renderer",

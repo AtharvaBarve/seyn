@@ -55,6 +55,39 @@ const store = createStore(state);
 const settingsSnapshot = store.selectSnapshot(({ theme, volume, autoReplay, syncLyrics, musicFolder, cacheInfo }) => ({
   theme, volume, autoReplay, syncLyrics, musicFolder, cacheInfo,
 }));
+const playlistTrackKeys = new WeakMap();
+let visiblePlaylistLikes = null;
+const playlistSnapshot = store.selectSnapshot(({ playlists, selectedPlaylistId, liked, currentSong, playing }) => {
+  const selected = selectedPlaylistId && playlists.find((playlist) => playlist.id === selectedPlaylistId) || null;
+  const songs = selected?.songs;
+  let currentKey = null;
+  let matchingLikes = null;
+  if (songs?.length && (liked.length || currentSong)) {
+    let keys = playlistTrackKeys.get(songs);
+    if (!keys) {
+      keys = new Set(songs.map(trackKey));
+      playlistTrackKeys.set(songs, keys);
+    }
+    const key = currentSong && trackKey(currentSong);
+    if (keys.has(key)) currentKey = key;
+    const matches = liked.filter((id) => keys.has(id));
+    if (matches.length) {
+      if (!visiblePlaylistLikes || matches.length !== visiblePlaylistLikes.length ||
+          matches.some((id, index) => id !== visiblePlaylistLikes[index])) {
+        visiblePlaylistLikes = Object.freeze(matches);
+      }
+      matchingLikes = visiblePlaylistLikes;
+    }
+  }
+  visiblePlaylistLikes = matchingLikes;
+  return {
+    playlists: selected ? null : playlists,
+    selected,
+    liked: matchingLikes,
+    currentKey,
+    playing: Boolean(currentKey && playing),
+  };
+});
 const els = {
   root: document.getElementById('legacyView'), reactView: document.getElementById('reactView'),
   panel: document.getElementById('contextPanel'), panelContent: document.getElementById('panelContent'),
@@ -69,6 +102,15 @@ const settingsActions = window.SeynSettings.createSettingsActions({
   applyTheme: (mode) => themeController?.applyMode(mode),
   setVolume: (value) => playback.volume(value),
 });
+const playlists = window.SeynPlaylists.createPlaylistActions({
+  getState: store.getState, publish: publishState, persist: saveSettings, trackKey,
+});
+const playlistViewActions = {
+  open: openPlaylist, back: backFromPlaylist, create: () => createPlaylist(), delete: deletePlaylist,
+  editTrack: editPlaylistTracks, play: playPlaylistTrack,
+  like: (index) => toggleLike(selectedPlaylist()?.songs?.[index]),
+  add: (index) => addToPlaylist(selectedPlaylist()?.songs?.[index]),
+};
 const compactContext = matchMedia('(max-width: 1100px)');
 const metadata = window.SeynMetadata.createMetadataController({ api, onMetric: emitPerformanceMetric });
 let themeController = null;
@@ -101,13 +143,13 @@ function setRange(input, value, max) { if (!input) return; const ratio = max > 0
 
 function songRow(song, index = '', options = {}) {
   const key = trackKey(song); const liked = state.liked.includes(key); const current = state.currentSong && trackKey(state.currentSong) === key;
-  return `<div class="track-row ${current ? 'current' : ''}" data-song-key="${escapeHtml(key)}">
-    <span class="index">${current && state.playing ? icon('equalizer') : escapeHtml(index)}</span><img src="${escapeHtml(artUrl(song, { compact: true }))}" alt="Artwork for ${escapeHtml(song.title || 'track')}">
+  return `<div class="track-row ${current ? 'current' : ''}" data-song-key="${escapeHtml(key)}"${options.playlistSize ? ` data-track-index="${index - 1}" draggable="${options.playlistSize > 1}"` : ''}>
+    <span class="index">${current && state.playing ? icon('equalizer') : escapeHtml(index)}</span><img ${options.playlistSize ? 'draggable="false" ' : ''}src="${escapeHtml(artUrl(song, { compact: true }))}" alt="Artwork for ${escapeHtml(song.title || 'track')}">
     <button class="track-copy" data-play="${escapeHtml(key)}" aria-label="Play ${escapeHtml(song.title)}"><strong>${escapeHtml(song.title || 'Untitled')}</strong><small>${escapeHtml(song.artist || song.author || 'Unknown artist')}</small></button>
     <span class="duration">${escapeHtml(typeof song.duration === 'string' ? song.duration : (song.duration ? formatTime(song.duration) : '—'))}</span>
     <button class="row-action ${liked ? 'liked' : ''}" data-like="${escapeHtml(key)}" aria-label="${liked ? 'Unlike' : 'Like'} ${escapeHtml(song.title || 'track')}">${icon('heart')}</button>
     <button class="row-action" data-add-playlist="${escapeHtml(key)}" aria-label="Add ${escapeHtml(song.title || 'track')} to playlist">${icon('plus')}</button>
-    ${options.playlistSize ? playlistActions(index - 1, options.playlistSize, song.title) : ''}
+    ${options.playlistSize ? playlistRowActions(index - 1, options.playlistSize, song.title) : ''}
   </div>`;
 }
 function rowList(items, empty = 'Nothing here yet') { return items?.length ? `<div class="list">${items.map((song, index) => songRow(song, index + 1)).join('')}</div>` : `<div class="empty"><div><strong>${escapeHtml(empty)}</strong><span>Your saved music will appear here.</span></div></div>`; }
@@ -149,43 +191,48 @@ function playlistsView() {
 function settingsView() {
   return `<section class="view">${viewHeading('Workspace', 'Settings')}<div class="settings-list"><p class="settings-group-title">Appearance</p><label class="setting-row"><span><strong>Theme</strong><small>Dynamic accents derived from the current artwork.</small></span><select class="setting-select" id="themeSelect"><option value="dark" ${state.theme === 'dark' ? 'selected' : ''}>Dynamic dark</option><option value="oled" ${state.theme === 'oled' ? 'selected' : ''}>OLED black</option><option value="light" ${state.theme === 'light' ? 'selected' : ''}>Dynamic light</option></select></label><p class="settings-group-title">Playback</p><label class="setting-row"><span><strong>Volume</strong><small>Stored for the next session.</small></span><input id="settingsVolume" type="range" min="0" max="1" step="0.01" value="${state.volume}"></label><label class="setting-row"><span><strong>Repeat current song</strong><small>Keep the current track playing when it ends.</small></span><input id="autoReplaySetting" type="checkbox" ${state.autoReplay ? 'checked' : ''}></label><p class="settings-group-title">Lyrics</p><label class="setting-row"><span><strong>Lyrics synchronization</strong><small>Highlight and follow synchronized lines when available.</small></span><input id="syncLyricsSetting" type="checkbox" ${state.syncLyrics ? 'checked' : ''}></label><p class="settings-group-title">Local music</p><div class="setting-row"><span><strong>Music folder</strong><small>${escapeHtml(state.musicFolder || 'No folder selected')}</small></span><button class="round-action" data-browse-folder>Choose folder</button></div><p class="settings-group-title">Storage and cache</p><div class="setting-row"><span><strong>Cache</strong><small>${escapeHtml(state.cacheInfo || 'Cache information unavailable')}</small></span><button class="round-action" data-clear-cache>Clear cache</button></div><div class="setting-row"><span><strong>History</strong><small>Remove your listening history.</small></span><button class="round-action" data-clear-history>Clear history</button></div><p class="settings-group-title">Application information</p><div class="setting-row settings-about"><span><strong>Seyn</strong><small>Desktop music player · version 1.1.0</small></span></div></div></section>`;
 }
-let settingsViewMode = 'react';
-let unmountSettings;
-function setSettingsView(mode) {
-  settingsViewMode = mode === 'legacy' ? 'legacy' : 'react';
-  if (state.currentView === 'settings') renderView();
+const reactRouteModes = { settings: 'react', playlists: 'react' };
+let mountedReactRoute;
+let unmountReactView;
+function setReactRouteMode(route, mode) {
+  reactRouteModes[route] = mode === 'legacy' ? 'legacy' : 'react';
+  if (state.currentView === route) renderView();
 }
-
-function fallbackSettings(error) {
-  console.warn('[settings] React view failed, using the legacy view', error);
-  setSettingsView('legacy');
-}
+function setSettingsView(mode) { setReactRouteMode('settings', mode); }
+function setPlaylistsView(mode) { setReactRouteMode('playlists', mode); }
 
 function renderView() {
   const route = state.currentView;
   document.querySelectorAll('.nav-item[data-route]').forEach((button) => button.classList.toggle('active', button.dataset.route === (state.currentView === 'now' ? state.previousView : state.currentView)));
   document.body.classList.toggle('expanded-player', state.currentView === 'now');
-  const useReact = route === 'settings' && settingsViewMode === 'react' && window.SeynReactViews;
-  if (useReact) {
-    if (!unmountSettings) {
+  const bundle = window.SeynReactViews;
+  const mount = reactRouteModes[route] === 'react' &&
+    (route === 'settings' ? bundle?.mountSettings : bundle?.mountPlaylists);
+  if (unmountReactView && (!mount || mountedReactRoute !== route)) {
+    unmountReactView();
+    unmountReactView = null;
+    mountedReactRoute = null;
+  }
+  if (mount) {
+    if (!unmountReactView) {
       els.root.replaceChildren();
       els.root.hidden = true;
       els.reactView.hidden = false;
+      const props = route === 'settings'
+        ? { ...settingsSnapshot, actions: settingsActions }
+        : { ...playlistSnapshot, actions: playlistViewActions, icons, trackKey, artUrl, formatTime, fallbackArt: FALLBACK_ART };
+      const onFailure = (error) => {
+        console.warn(`[${route}] React view failed, using the legacy view`, error);
+        setReactRouteMode(route, 'legacy');
+      };
       try {
-        unmountSettings = window.SeynReactViews.mountSettings(els.reactView, {
-          ...settingsSnapshot,
-          actions: settingsActions,
-          onFailure: fallbackSettings,
-        });
+        unmountReactView = mount(els.reactView, { ...props, onFailure });
+        mountedReactRoute = route;
       } catch (error) {
-        fallbackSettings(error);
+        onFailure(error);
       }
     }
     return;
-  }
-  if (unmountSettings) {
-    unmountSettings();
-    unmountSettings = null;
   }
   els.reactView.hidden = true;
   els.root.hidden = false;
@@ -283,7 +330,7 @@ function render() { renderView(); renderPanel(); renderPlayer(); }
 
 function findSong(key) { return [state.currentSong, ...state.songs, ...state.videos, ...state.searchResults, ...state.likedSongs, ...state.history, ...state.recommendations, ...state.similarSongs, ...state.playlists.flatMap((p) => p.songs || [])].filter(Boolean).find((song) => trackKey(song) === key); }
 function toggleLike(song) { if (!song) return; const key = trackKey(song); const liked = state.liked.includes(key); commit((s) => { s.liked = liked ? s.liked.filter((id) => id !== key) : [...s.liked, key]; s.likedSongs = liked ? s.likedSongs.filter((item) => trackKey(item) !== key) : [...s.likedSongs.filter((item) => trackKey(item) !== key), { ...song }]; }, true); saveSettings({ liked: state.liked, likedSongs: state.likedSongs }); }
-function playlistActions(i, size, title) {
+function playlistRowActions(i, size, title) {
   const name = escapeHtml(title || 'track');
   return `<div class="playlist-actions">
     <button data-playlist-up="${i}" aria-label="Move ${name} up" ${i === 0 ? 'disabled' : ''}>${icon('down')}</button>
@@ -292,18 +339,76 @@ function playlistActions(i, size, title) {
   </div>`;
 }
 
-function editPlaylistTracks(index, offset) {
-  const songs = state.playlists.find(p => p.id === state.selectedPlaylistId)?.songs;
-  if (!songs?.[index] || !songs[index + offset]) return;
-  const [song] = songs.splice(index, 1);
-  if (offset) songs.splice(index + offset, 0, song);
-  saveSettings({ playlists: state.playlists });
+function selectedPlaylist() {
+  return state.playlists.find((playlist) => playlist.id === state.selectedPlaylistId);
+}
+function focusPlaylistControl(...selectors) {
+  const focus = () => {
+    if (state.currentView !== 'playlists') return;
+    const container = mountedReactRoute === 'playlists' ? els.reactView : els.root;
+    selectors.map((selector) => container.querySelector(selector)).find(Boolean)?.focus();
+  };
+  if (mountedReactRoute === 'playlists') requestAnimationFrame(focus);
+  else focus();
+}
+function openPlaylist(id) {
+  playlists.select(id);
   render();
-  const target = Math.min(index + offset, songs.length - 1);
+}
+function backFromPlaylist() {
+  const id = state.selectedPlaylistId;
+  playlists.select(null);
+  render();
+  focusPlaylistControl(`[data-open-playlist="${CSS.escape(id)}"]`);
+}
+function editPlaylistTracks(index, offset) {
+  const playlist = selectedPlaylist();
+  if (!playlist || !playlists.editTracks(playlist.id, index, offset)) return;
+  render();
+  const target = Math.min(index + offset, selectedPlaylist().songs.length - 1);
   const action = offset === 0 ? 'remove' : offset < 0 ? 'up' : 'down';
-  (els.root.querySelector(`[data-playlist-${action}="${target}"]:enabled`) ||
-    els.root.querySelector(`[data-playlist-up="${target}"]:enabled, [data-playlist-down="${target}"]:enabled`) ||
-    els.root.querySelector('[data-playlist-back]'))?.focus();
+  focusPlaylistControl(
+    `[data-playlist-${action}="${target}"]:enabled`,
+    `[data-playlist-up="${target}"]:enabled, [data-playlist-down="${target}"]:enabled`,
+    '[data-playlist-back]',
+  );
+}
+function playPlaylistTrack(index) {
+  const songs = selectedPlaylist()?.songs;
+  if (songs?.[index]) playSong({ ...songs[index] }, songs);
+}
+
+function bindPlaylistDrag() {
+  const workspace = document.getElementById('viewRoot');
+  const dragType = 'application/x-seyn-playlist-track';
+  let drag;
+  workspace.addEventListener('dragstart', (event) => {
+    drag = null;
+    const row = event.target.closest('.playlist-detail [data-track-index]');
+    if (!row || !event.dataTransfer) return;
+    const playlist = selectedPlaylist();
+    const index = Number(row.dataset.trackIndex);
+    if (!playlist?.songs?.[index]) return;
+    drag = { id: playlist.id, index, track: playlist.songs[index] };
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData(dragType, trackKey(drag.track));
+  });
+  workspace.addEventListener('dragover', (event) => {
+    if (!drag || !event.dataTransfer?.types.includes(dragType) || !event.target.closest('.playlist-detail [data-track-index]')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+  });
+  workspace.addEventListener('dragend', () => { drag = null; });
+  workspace.addEventListener('drop', (event) => {
+    const row = event.target.closest('.playlist-detail [data-track-index]');
+    const source = drag;
+    drag = null;
+    if (!row || !source || source.id !== state.selectedPlaylistId ||
+        event.dataTransfer?.getData(dragType) !== trackKey(source.track)) return;
+    event.preventDefault();
+    const offset = Number(row.dataset.trackIndex) - source.index;
+    if (offset && playlists.editTracks(source.id, source.index, offset, source.track)) render();
+  });
 }
 
 function playlistDialog(title, contents) {
@@ -333,24 +438,18 @@ function createPlaylist(song = null) {
     <form><input id="playlistName" aria-label="Playlist name" placeholder="Playlist name" required pattern=".*\\S.*">
       <button data-create-playlist>Create${song ? ' and add' : ''}</button></form>`);
   function finish() {
-    saveSettings({ playlists: state.playlists });
     dialog.close();
     if (state.currentView === 'playlists') render();
   }
   dialog.querySelectorAll('[data-pick-playlist]').forEach(button => {
     button.onclick = () => {
-      const playlist = state.playlists.find(p => p.id === button.dataset.pickPlaylist);
-      if (!playlist || playlist.songs.some(item => trackKey(item) === trackKey(song))) return;
-      playlist.songs.push({ ...song });
-      finish();
+      if (playlists.add(button.dataset.pickPlaylist, song)) finish();
     };
   });
   dialog.querySelector('form').onsubmit = event => {
     event.preventDefault();
     const name = dialog.querySelector('#playlistName').value.trim();
-    if (!name) return;
-    state.playlists.push({ id: `playlist-${Date.now()}`, name, songs: song ? [{ ...song }] : [] });
-    finish();
+    if (playlists.create(name, song)) finish();
   };
 }
 
@@ -360,12 +459,10 @@ function deletePlaylist() {
   const dialog = playlistDialog(`Delete “${playlist.name}”?`, '<p>Your music files will stay on disk.</p><button data-confirm-delete>Delete playlist</button>');
   dialog.querySelector('[data-playlist-cancel]').focus();
   dialog.querySelector('[data-confirm-delete]').onclick = () => {
-    state.playlists = state.playlists.filter(p => p.id !== playlist.id);
-    state.selectedPlaylistId = null;
-    saveSettings({ playlists: state.playlists });
+    if (!playlists.remove(playlist.id)) return;
     dialog.close();
     render();
-    els.root.querySelector('[data-new-playlist]')?.focus();
+    focusPlaylistControl('[data-new-playlist]');
   };
 }
 function upgradeSavedArtwork(song) {
@@ -373,11 +470,10 @@ function upgradeSavedArtwork(song) {
   const merge = (item) => trackKey(item) === trackKey(song) ? { ...item, ...song, id: item.id || trackKey(song) } : item;
   const history = state.history.map(merge);
   const likedSongs = state.likedSongs.map(merge);
-  const playlists = state.playlists.map((playlist) => ({ ...playlist, songs: (playlist.songs || []).map(merge) }));
-  const changed = JSON.stringify(history) !== JSON.stringify(state.history) || JSON.stringify(likedSongs) !== JSON.stringify(state.likedSongs) || JSON.stringify(playlists) !== JSON.stringify(state.playlists);
-  if (!changed) return;
-  state.history = history; state.likedSongs = likedSongs; state.playlists = playlists;
-  saveSettings({ history, likedSongs, playlists });
+  playlists.updateArtwork(song);
+  if (JSON.stringify(history) === JSON.stringify(state.history) && JSON.stringify(likedSongs) === JSON.stringify(state.likedSongs)) return;
+  state.history = history; state.likedSongs = likedSongs;
+  saveSettings({ history, likedSongs });
 }
 let recordedRequest;
 function trackReady(song, id) {
@@ -434,12 +530,12 @@ function playSong(song, list = null) {
 }
 function collectionFor(button) {
   const collections = { library: state.songs, likes: state.likedSongs, history: state.history,
-    search: state.searchResults, playlists: state.playlists.find(p => p.id === state.selectedPlaylistId)?.songs };
+    search: state.searchResults };
   if (state.currentView === 'home') return [...button.closest('.content-section').querySelectorAll('[data-play]')]
     .map(node => findSong(node.dataset.play)).filter(Boolean);
   return collections[state.currentView];
 }
-function nextTrack() { const next = state.queue.next(); if (next) playEntry(next); else { els.player.pause(); state.playing = false; state.playbackStatus = 'ended'; renderPlayer(); } }
+function nextTrack() { const next = state.queue.next(); if (next) playEntry(next); else { els.player.pause(); publishState({ playing: false, playbackStatus: 'ended' }); renderPlayer(); } }
 function previousTrack() { const previous = state.queue.previous(); if (previous) playEntry(previous); }
 function updateTheme(source = artworkSources(state.currentSong || {}).high) { if (!themeController) return; themeController.cancel(); themeController.applyArtwork(source || FALLBACK_ART, state.theme).then((result) => { if (!result?.stale) { state.palette = result.palette; } }).catch(() => {}); }
 function navigate(route) {
@@ -518,19 +614,18 @@ function bindView() {
     button.addEventListener('click', () => togglePanel(button.dataset.context, button));
   });
   els.root.querySelectorAll('[data-route]').forEach((button) => button.addEventListener('click', () => navigate(button.dataset.route)));
-  els.root.querySelectorAll('[data-play]').forEach((button) => button.addEventListener('click', () => playSong(findSong(button.dataset.play), collectionFor(button))));
+  els.root.querySelectorAll('[data-play]').forEach((button) => button.addEventListener('click', () => {
+    const row = button.closest('[data-track-index]');
+    if (row) playPlaylistTrack(Number(row.dataset.trackIndex));
+    else playSong(findSong(button.dataset.play), collectionFor(button));
+  }));
   els.root.querySelectorAll('[data-like]').forEach((button) => button.addEventListener('click', (event) => { event.stopPropagation(); toggleLike(findSong(button.dataset.like)); }));
   els.root.querySelectorAll('[data-add-playlist]').forEach((button) => button.addEventListener('click', (event) => { event.stopPropagation(); addToPlaylist(findSong(button.dataset.addPlaylist)); }));
   els.root.querySelectorAll('[data-category]').forEach((button) => button.addEventListener('click', () => { state.searchCategory = button.dataset.category; if (state.query) search(); else render(); }));
   els.root.querySelector('[data-collapse-now]')?.addEventListener('click', () => navigate('collapse-now'));
   els.root.querySelector('[data-new-playlist]')?.addEventListener('click', () => createPlaylist());
   els.root.querySelector('[data-delete-playlist]')?.addEventListener('click', deletePlaylist);
-  els.root.querySelector('[data-playlist-back]')?.addEventListener('click', () => {
-    const id = state.selectedPlaylistId;
-    state.selectedPlaylistId = null;
-    render();
-    els.root.querySelector(`[data-open-playlist="${CSS.escape(id)}"]`)?.focus();
-  });
+  els.root.querySelector('[data-playlist-back]')?.addEventListener('click', backFromPlaylist);
   for (const [action, offset] of [['up', -1], ['down', 1], ['remove', 0]]) {
     const attr = 'data-playlist-' + action;
     els.root.querySelectorAll(`[${attr}]`).forEach(button => button.addEventListener('click', event => {
@@ -538,7 +633,7 @@ function bindView() {
       editPlaylistTracks(Number(button.getAttribute(attr)), offset);
     }));
   }
-  els.root.querySelectorAll('[data-open-playlist]').forEach((button) => button.addEventListener('click', () => { state.selectedPlaylistId = button.dataset.openPlaylist; render(); }));
+  els.root.querySelectorAll('[data-open-playlist]').forEach((button) => button.addEventListener('click', () => openPlaylist(button.dataset.openPlaylist)));
   els.root.querySelector('[data-retry-search]')?.addEventListener('click', search);
   els.root.querySelector('[data-browse-folder]')?.addEventListener('click', settingsActions.browseFolder);
   els.root.querySelector('[data-clear-cache]')?.addEventListener('click', settingsActions.clearCache);
@@ -629,6 +724,6 @@ async function bootstrap() {
   state.songs = await api.getLocalSongs(); state.volume = Math.max(0, Math.min(1, state.volume)); els.player.volume = state.volume;
   try { const cacheFiles = await api.getCacheFiles(); state.cacheInfo = `${Array.isArray(cacheFiles) ? cacheFiles.length : 0} cached files`; } catch { state.cacheInfo = 'Cache information unavailable'; }
   playback = window.SeynPlayback.createPlaybackController({ audio: els.player, api, state, queue: state.queue, setState: (update) => { const next = typeof update === 'function' ? update(state) : update; publishState(next); renderPlayer(); }, emitMetric: emitPerformanceMetric, performanceNow, onTrackReady: trackReady, onError: () => render() });
-  bindGlobal(); render(); refreshRecommendations();
+  bindGlobal(); bindPlaylistDrag(); render(); refreshRecommendations();
 }
 bootstrap();
