@@ -24,6 +24,7 @@
     "yt-search": "^2.13.1"
   },
   "devDependencies": {
+    "@tanstack/react-virtual": "3.13.18",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "electron": "42.0.0",
@@ -38,6 +39,10 @@
     "productName": "Seyn",
     "files": [
       "**/*",
+      "!cache{,/**/*}",
+      "!**/__pycache__{,/**/*}",
+      "!.*{,/**/*}",
+      "!src/renderer/react{,/**/*}",
       "!**/.git{,/**/*}",
       "!**/.venv{,/**/*}",
       "!**/build{,/**/*}",
@@ -55,7 +60,8 @@
     "extraResources": [
       {
         "from": "scripts",
-        "to": "scripts"
+        "to": "scripts",
+        "filter": ["**/*.py"]
       },
       {
         "from": "python-runtime",

@@ -1,4 +1,4 @@
-// Electron test. Arguments: fixture directory, output directory, and legacy or react.
+// Electron test. Arguments: fixture directory, output directory, optional reopen and profile.
 const { app, ipcMain } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -90,7 +90,7 @@ app.once('browser-window-created', (_, win) => {
       if (mode === 'reopen') {
         assert.equal(disk().playlists.some(p => p.name === 'Lifecycle'), false);
         await open('list-1000');
-        await until(() => js('document.querySelectorAll("#reactView .track-row").length === 999'), 'Saved removal did not survive restart');
+        await until(() => js('document.querySelector("#reactView .list")?.dataset.count === "999" && !!document.querySelector(".track-row")'), 'Saved removal did not survive restart');
         assert.equal(await js('document.querySelector("#reactView .track-row").dataset.songKey'), 'alpha');
         await click('[data-playlist-back]');
         await element('[data-open-playlist="list-100"]');
@@ -106,10 +106,10 @@ app.once('browser-window-created', (_, win) => {
         await route('home');
         metrics.warmOverviewMs.push(await measure(nav, overview));
       }
-      assert.equal(await js('!!document.querySelector("#reactView .playlist-list")'), mode === 'react');
+      assert.ok(await js('!!document.querySelector("#reactView .playlist-list")'));
       console.log('Overview ready');
       for (const size of [0, 10, 100, 1000]) {
-        const ready = `!!document.querySelector(".playlist-detail") && document.querySelectorAll(".playlist-detail .track-row").length === ${size}`;
+        const ready = `!!document.querySelector(".playlist-detail") && (Number(document.querySelector(".playlist-detail .list")?.dataset.count || 0) === ${size} && (!${size} || !!document.querySelector(".track-row")))`;
         const card = `[data-open-playlist="list-${size}"]`;
         const firstMs = await measure(card, ready);
         const subsequentMs = [];
@@ -125,7 +125,7 @@ app.once('browser-window-created', (_, win) => {
           data.reorderMs = await measure('[data-playlist-down="0"]', 'document.querySelector(".track-row")?.dataset.songKey === "beta"');
           await until(() => disk().playlists.find(p => p.id === `list-${size}`).songs[0].id === 'beta', 'Order was not saved');
           await until(() => js(`document.activeElement.matches('[data-playlist-down="1"]')`), 'Focus did not follow reordered track');
-          data.removeMs = await measure('[data-playlist-remove="0"]', `document.querySelectorAll(".playlist-detail .track-row").length === ${size - 1}`);
+          data.removeMs = await measure('[data-playlist-remove="0"]', `Number(document.querySelector(".playlist-detail .list")?.dataset.count) === ${size - 1}`);
           await until(() => disk().playlists.find(p => p.id === `list-${size}`).songs.length === size - 1, 'Removal was not saved');
         }
         metrics.collections.push(data);
@@ -172,24 +172,22 @@ app.once('browser-window-created', (_, win) => {
       await element('.playlist-detail .track-row');
       assert.equal(await js('document.querySelectorAll(".playlist-detail .track-row").length'), 2);
       const initialOrder = await js('[...document.querySelectorAll(".track-row")].map(row => row.dataset.songKey)');
-      if (mode === 'react') {
-        await js(`const [from, to] = document.querySelectorAll(".playlist-detail .track-row");
-          const transfer = new DataTransfer();
-          from.dispatchEvent(new DragEvent("dragstart", {bubbles:true, dataTransfer:transfer}));
-          to.dispatchEvent(new DragEvent("dragover", {bubbles:true, cancelable:true, dataTransfer:transfer}));
-          to.dispatchEvent(new DragEvent("drop", {bubbles:true, cancelable:true, dataTransfer:transfer}));`);
-        await until(() => disk().playlists.find(p => p.id === id).songs[0].id === initialOrder[1], 'Drag reorder was not persisted');
-        await until(() => js(`document.querySelector('.playlist-detail .track-row')?.dataset.songKey === ${JSON.stringify(initialOrder[1])}`),
-          'Dragged row did not move');
-        win.focus();
-        web.focus();
-        await js(`document.querySelector('[data-playlist-down="0"]').focus()`);
-        assert.equal(await js(`document.activeElement.matches('[data-playlist-down="0"]')`), true);
-        await web.debugger.sendCommand('Input.dispatchKeyEvent', {type:'rawKeyDown', key:' ', code:'Space', windowsVirtualKeyCode:32});
-        await web.debugger.sendCommand('Input.dispatchKeyEvent', {type:'keyUp', key:' ', code:'Space', windowsVirtualKeyCode:32});
-        await until(() => disk().playlists.find(p => p.id === id).songs[0].id === initialOrder[0], 'Keyboard reorder was not persisted');
-      }
-      await click('.playlist-detail [data-like]');
+      await js(`const [from, to] = document.querySelectorAll(".playlist-detail .track-row");
+        const transfer = new DataTransfer();
+        from.dispatchEvent(new DragEvent("dragstart", {bubbles:true, dataTransfer:transfer}));
+        to.dispatchEvent(new DragEvent("dragover", {bubbles:true, cancelable:true, dataTransfer:transfer}));
+        to.dispatchEvent(new DragEvent("drop", {bubbles:true, cancelable:true, dataTransfer:transfer}));`);
+      await until(() => disk().playlists.find(p => p.id === id).songs[0].id === initialOrder[1], 'Drag reorder was not persisted');
+      await until(() => js(`document.querySelector('.playlist-detail .track-row')?.dataset.songKey === ${JSON.stringify(initialOrder[1])}`),
+        'Dragged row did not move');
+      win.focus();
+      web.focus();
+      await js(`document.querySelector('[data-playlist-down="0"]').focus()`);
+      assert.equal(await js(`document.activeElement.matches('[data-playlist-down="0"]')`), true);
+      await web.debugger.sendCommand('Input.dispatchKeyEvent', {type:'rawKeyDown', key:' ', code:'Space', windowsVirtualKeyCode:32});
+      await web.debugger.sendCommand('Input.dispatchKeyEvent', {type:'keyUp', key:' ', code:'Space', windowsVirtualKeyCode:32});
+      await until(() => disk().playlists.find(p => p.id === id).songs[0].id === initialOrder[0], 'Keyboard reorder was not persisted');
+    await click('.playlist-detail [data-like]');
       await element('.playlist-detail [data-like].liked');
       const calls = metadata;
       await click('.playlist-detail [data-play]');
@@ -197,78 +195,72 @@ app.once('browser-window-created', (_, win) => {
       assert.deepEqual(await js('state.queue.items.map(entry => entry.track.id)'), initialOrder);
       await element('.playlist-detail .track-row.current');
       await js('window.playlistAudio = player; window.playlistTime = player.currentTime; window.pauseCount = 0; player.addEventListener("pause", () => pauseCount++);');
-      if (mode === 'react') {
-        await js(`window.playlistReads = 0; window.playlistSubscriptions = 0; window.playlistRowRenders = 0;
-          window.originalPlaylistMount = SeynReactViews.mountPlaylists;
-          SeynReactViews = {...SeynReactViews, mountPlaylists(host, props) {
-            return originalPlaylistMount(host, {...props, getSnapshot() { playlistReads++; return props.getSnapshot(); },
+      await route('library');
+      await js(`window.playlistReads = 0; window.playlistSubscriptions = 0; window.playlistRowRenders = 0;
+          const props = ui.playlists;
+          ui.playlists = {...props, getSnapshot() { playlistReads++; return props.getSnapshot(); },
               artUrl(track, options) {
                 if (track && !options?.card) playlistRowRenders++;
                 return props.artUrl(track, options);
               },
               subscribe(listener) { playlistSubscriptions++; const unsubscribe = props.subscribe(listener);
-                return () => { playlistSubscriptions--; unsubscribe(); }; }});
-          }};
-          setPlaylistsView("legacy"); setPlaylistsView("react");`);
-        await element('#reactView .playlist-detail');
-        await until(() => js('playlistSubscriptions === 1'), 'Snapshot subscription did not start');
-        const reads = await js('playlistReads');
-        const rowRenders = await js('playlistRowRenders');
-        await wait(420);
-        assert.equal(await js('playlistReads'), reads);
-        assert.equal(await js('playlistRowRenders'), rowRenders);
-        await js(`(() => {
-          const liked = state.liked;
-          publishState({ liked: [...liked, "outside-playlist-fixture"] });
-          publishState({ liked });
-        })()`);
-        assert.equal(await js('playlistReads'), reads);
-        assert.equal(await js('playlistRowRenders'), rowRenders);
-        await click('#reactView .track-row [data-like]');
-        await until(() => js(`playlistRowRenders === ${rowRenders + 1}`), 'Liking should render only one track row');
-        await click('#reactView .track-row [data-like]');
-        await until(() => js(`playlistRowRenders === ${rowRenders + 2}`), 'Unliking should render only one track row');
-        for (let cycle = 0; cycle < 3; cycle++) {
-          await route('library');
-          assert.equal(await js('playlistSubscriptions'), 0);
-          await route('playlists');
-          await until(() => js('playlistSubscriptions === 1'), 'Snapshot subscription did not return');
-        }
-        await js(`setPlaylistsView("legacy");
-          SeynReactViews = {...SeynReactViews, mountPlaylists(host, props) {
-            return originalPlaylistMount(host, {...props, getSnapshot() { throw new Error("Injected Playlists failure"); }});
-          }};
-          setPlaylistsView("react");`);
-        await element('#legacyView .playlist-detail');
+                return () => { playlistSubscriptions--; unsubscribe(); }; }};
+        void 0;`);
+      await route('playlists');
+      await element('#reactView .playlist-detail');
+      await until(() => js('playlistSubscriptions === 1'), 'Snapshot subscription did not start');
+      const reads = await js('playlistReads');
+      const rowRenders = await js('playlistRowRenders');
+      await wait(420);
+      assert.equal(await js('playlistReads'), reads);
+      assert.equal(await js('playlistRowRenders'), rowRenders);
+      await js(`(() => {
+        const liked = state.liked;
+        publishState({ liked: [...liked, "outside-playlist-fixture"] });
+        publishState({ liked });
+      })()`);
+      assert.equal(await js('playlistReads'), reads);
+      assert.equal(await js('playlistRowRenders'), rowRenders);
+      await click('#reactView .track-row [data-like]');
+      await until(() => js(`playlistRowRenders === ${rowRenders + 1}`), 'Liking should render only one track row');
+      await click('#reactView .track-row [data-like]');
+      await until(() => js(`playlistRowRenders === ${rowRenders + 2}`), 'Unliking should render only one track row');
+      for (let cycle = 0; cycle < 3; cycle++) {
+        await route('library');
         assert.equal(await js('playlistSubscriptions'), 0);
-        assert.deepEqual(disk().playlists.find(p => p.id === id).songs.map(song => song.id), initialOrder);
-        metrics.positionUpdateSnapshotReads = 0;
-        metrics.subscriptionsAfterUnmount = 0;
+        await route('playlists');
+        await until(() => js('playlistSubscriptions === 1'), 'Snapshot subscription did not return');
       }
+      await route('library');
+      await js(`ui.playlists.getSnapshot = () => { throw new Error('Injected playlists failure'); }; void 0;`);
+      await route('playlists');
+      await element('#reactView [data-retry-view]');
+      assert.equal(await js('playlistSubscriptions'), 0);
+      assert.deepEqual(disk().playlists.find(p => p.id === id).songs.map(song => song.id), initialOrder);
+      metrics.positionUpdateSnapshotReads = 0;
+      metrics.subscriptionsAfterUnmount = 0;
       await wait(120);
       assert.equal(await js('player === playlistAudio && !player.paused && player.currentTime > playlistTime && pauseCount === 0'), true);
       assert.equal(metadata, calls);
-      if (mode === 'react') {
-        await js(`window.SeynReactViews = {...window.SeynReactViews, mountPlaylists: originalPlaylistMount};
-          setPlaylistsView("react");`);
-        await element('#reactView .playlist-detail');
-        const artwork = await js(`new URL("prototype/assets/ocean.svg", location.href).href`);
-        await js(`const songs = selectedPlaylist().songs;
-          playSong({...songs[0], thumbnail: ${JSON.stringify(artwork)}}, songs)`);
-        await until(() => disk().playlists.find(p => p.id === id).songs[0].thumbnail === artwork, 'Artwork update was not saved');
-        await until(() => js(`document.querySelector("#reactView .track-row img")?.src === ${JSON.stringify(artwork)}`), 'Artwork update did not reach the mounted playlist');
-        await click('[data-playlist-back]');
-        await element('.playlist-list');
-        await js(`const control = document.querySelector('[data-open-playlist="list-100"]');
-          control.click();`);
-        await until(() => js('document.querySelectorAll("#reactView .track-row").length === 99'), 'Saved collection was not shown');
-        await js(`document.querySelector('[data-playlist-down="0"]').click()`);
-        await until(() => disk().playlists.find(p => p.id === 'list-100').songs[0].id === 'track-0', 'Persistent reorder was not saved');
-        await click('[data-playlist-back]');
-        await element('.playlist-list');
-        await open(id);
-        await element('.playlist-detail');
-      }
+      await js('ui.playlists.getSnapshot = playlistSnapshot.getSnapshot; void 0;');
+      await click('#reactView [data-retry-view]');
+      await element('#reactView .playlist-detail');
+      const artwork = await js(`new URL("prototype/assets/ocean.svg", location.href).href`);
+      await js(`const songs = selectedPlaylist().songs;
+        playSong({...songs[0], thumbnail: ${JSON.stringify(artwork)}}, songs)`);
+      await until(() => disk().playlists.find(p => p.id === id).songs[0].thumbnail === artwork, 'Artwork update was not saved');
+      await until(() => js(`document.querySelector("#reactView .track-row img")?.src === ${JSON.stringify(artwork)}`), 'Artwork update did not reach the mounted playlist');
+      await click('[data-playlist-back]');
+      await element('.playlist-list');
+      await js(`const control = document.querySelector('[data-open-playlist="list-100"]');
+        control.click();`);
+      await until(() => js('document.querySelectorAll("#reactView .track-row").length === 99'), 'Saved collection was not shown');
+      await js(`document.querySelector('[data-playlist-down="0"]').click()`);
+      await until(() => disk().playlists.find(p => p.id === 'list-100').songs[0].id === 'track-0', 'Persistent reorder was not saved');
+      await click('[data-playlist-back]');
+      await element('.playlist-list');
+      await open(id);
+      await element('.playlist-detail');
       await click('[data-delete-playlist]');
       await click('[data-confirm-delete]');
       await until(() => !disk().playlists.some(p => p.id === id), 'Deletion was not persisted');

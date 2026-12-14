@@ -4,6 +4,8 @@ Seyn is a focused Electron desktop music player for local music, YouTube Music, 
 
 On Linux, Seyn uses an integrated title bar. Pass `--seyn-native-title-bar` to the installed app (or run `npm start -- --seyn-native-title-bar` in development) to use the desktop's standard decorations. Snapping and tiling follow the window manager's shortcuts and screen layout.
 
+Launch Seyn on Linux as a normal desktop user. Root launches are rejected so Electron's Chromium sandbox remains enabled; do not use `--no-sandbox`.
+
 ## Download
 
 Prebuilt releases are available from the [Releases](../../releases) page.

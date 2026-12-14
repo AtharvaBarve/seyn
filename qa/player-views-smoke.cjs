@@ -81,28 +81,13 @@ app.once('browser-window-created', (_, win) => {
       await js(`window.playerBefore = player; window.playerPauses = 0;
         player.addEventListener('pause', () => playerPauses++);
         window.playerReads = { compact: 0, expanded: 0, library: 0 };
-        window.originalViews = SeynReactViews;
-        window.probedViews = { ...originalViews,
-          mountCompactPlayer(host, props) {
-            return originalViews.mountCompactPlayer(host, { ...props,
-              track: { ...props.track, getSnapshot() { playerReads.compact++; return props.track.getSnapshot(); } },
-              controls: { ...props.controls, getSnapshot() { playerReads.compact++; return props.controls.getSnapshot(); } },
-            });
-          },
-          mountNowPlaying(host, props) {
-            return originalViews.mountNowPlaying(host, { ...props,
-              track: { ...props.track, getSnapshot() { playerReads.expanded++; return props.track.getSnapshot(); } },
-              controls: { ...props.controls, getSnapshot() { playerReads.expanded++; return props.controls.getSnapshot(); } },
-            });
-          },
-          mountTrackCollection(host, props) {
-            return originalViews.mountTrackCollection(host, { ...props,
-              getSnapshot() { playerReads.library++; return props.getSnapshot(); },
-            });
-          },
-        };
-        window.SeynReactViews = probedViews;
-        setCompactPlayerMode('legacy'); setCompactPlayerMode('react');`);
+        for (const [name, key] of [['player','compact'], ['now','expanded']]) {
+          const track = ui[name].track;
+          const read = track.getSnapshot;
+          track.getSnapshot = () => { playerReads[key]++; return read(); };
+        }
+        ui.library.getSnapshot = () => { playerReads.library++; return collectionSnapshots.library.getSnapshot(); };
+        toggleMute(); toggleMute();`);
       await click('#miniPlayer');
       await when('document.querySelector("#reactView .view-title")?.textContent === "Nothing playing"');
       await route('library');
@@ -173,15 +158,14 @@ app.once('browser-window-created', (_, win) => {
       await click('#reactPlayer [data-action="next"]');
       await playing('Beta');
       await click('#reactView [data-action="repeat"]');
-      await when('document.querySelector("#reactPlayer [data-action=repeat]").ariaLabel === "Repeat one"');
+      await when('document.querySelector("#reactPlayer [data-action=repeat]").ariaLabel === "Repeat all"');
       const firstPlaybackId = await js('state.activePlaybackRequestId');
       await js('playback.seek(player.duration - 0.13)');
       await when(`state.playing && state.currentSong.title === "Beta" && state.activePlaybackRequestId !== "${firstPlaybackId}"`);
 
-      for (const mode of ['legacy', 'react']) {
-        await js(`setCompactPlayerMode('${mode}'); setReactRouteMode('now', '${mode}')`);
-        const compact = `#${mode}Player [data-action=repeat]`;
-        const expanded = `#${mode}View [data-action=repeat]`;
+      for (const next of ['#reactView [data-action=next]', '#reactPlayer [data-action=next]']) {
+        const compact = '#reactPlayer [data-action=repeat]';
+        const expanded = '#reactView [data-action=repeat]';
         const repeatIcon = async label => {
           for (const selector of [compact, expanded]) {
             await when(`document.querySelector('${selector}')?.title === '${label}'`);
@@ -191,14 +175,14 @@ app.once('browser-window-created', (_, win) => {
           assert.equal(paths[0], paths[1]);
           return paths[0];
         };
-        const one = await repeatIcon('Repeat one');
-        await click(mode === 'legacy' ? '#legacyView [data-action=next]' : '#reactPlayer [data-action=next]');
+        await repeatIcon('Repeat all');
+        await click(next);
         await playing('Gamma #1');
-        assert.equal(await js('state.queue.repeat'), 'one');
+        assert.equal(await js('state.queue.repeat'), 'all');
         await click('.hero-transport [data-action=previous]');
         await playing('Beta');
         await click(compact);
-        assert.notEqual(await repeatIcon('Repeat all'), one);
+        await repeatIcon('Repeat all');
         await click(expanded);
         await repeatIcon('Repeat off');
         await click(compact);
@@ -226,20 +210,15 @@ app.once('browser-window-created', (_, win) => {
       await present('#reactPanel [data-lyric-index="1"].active');
 
       const beforeFallback = await js('[player.currentTime, playerPauses, player.currentSrc]');
-      for (const [mount, swap, legacy, react] of [
-        ['mountCompactPlayer', 'setCompactPlayerMode(MODE)', '#legacyPlayer #miniPlayer', '#reactPlayer #miniPlayer'],
-        ['mountNowPlaying', 'setReactRouteMode("now", MODE)', '#legacyView .now-playing', '#reactView .now-playing'],
-      ]) {
-        const mode = value => swap.replace('MODE', JSON.stringify(value));
-        await js(`${mode('legacy')};
-          window.SeynReactViews = { ...probedViews, ${mount}(host, props) {
-            return probedViews.${mount}(host, { ...props, track: { ...props.track, getSnapshot() { throw new Error('Injected player render failure'); } } });
-          } };
-          ${mode('react')};`);
-        await present(legacy);
-        await when('progressListeners.size === 2');
-        await js(`window.SeynReactViews = probedViews; ${mode('react')};`);
-        await present(react);
+      for (const [name, host, selector] of [['player', '#reactPlayer', '#miniPlayer'], ['now', '#reactView', '.now-playing']]) {
+        await js(`window.readPlayer = ui.${name}.track.getSnapshot;
+          ui.${name}.track.getSnapshot = () => { throw new Error('Injected player failure'); };
+          toggleMute();`);
+        await present(`${host} [data-retry-view]`);
+        await when('progressListeners.size === 1');
+        await js(`ui.${name}.track.getSnapshot = readPlayer; void 0;`);
+        await click(`${host} [data-retry-view]`);
+        await present(`${host} ${selector}`);
         await when('progressListeners.size === 2');
       }
       for (const width of [1280, 820]) {
@@ -257,19 +236,17 @@ app.once('browser-window-created', (_, win) => {
           })`);
           const compact = ['.player-bar', '.mini-track', '.player-controls', '.player-actions'];
           const expectedCompact = await geometry(compact);
-          await js('setCompactPlayerMode("legacy")');
-          assert.deepEqual(await geometry(compact), expectedCompact, `Compact at ${width} ${theme}`);
-          await js('setCompactPlayerMode("react")');
-          await present('#reactPlayer #miniPlayer');
+          assert.ok(expectedCompact.every(([, w, h]) => w > 0 && w <= width && h > 0));
           await openNow();
           await wait(120);
           const expanded = ['.workspace', '.view-root', '.now-playing', '.now-center', '.now-copy', '.hero-art', '.hero-transport', '.expanded-volume'];
           const expectedExpanded = await geometry(expanded);
-          await js('setReactRouteMode("now", "legacy")');
+          assert.ok(expectedExpanded.every(([, w, h]) => w > 0 && w <= width && h > 0));
+          await collapseNow();
+          assert.deepEqual(await geometry(compact), expectedCompact, `Compact at ${width} ${theme}`);
+          await openNow();
           await wait(120);
           assert.deepEqual(await geometry(expanded), expectedExpanded, `Expanded at ${width} ${theme}`);
-          await js('setReactRouteMode("now", "react")');
-          await present('#reactView .now-playing');
         }
       }
       assert.equal(await js(`player === playerBefore && !player.paused && player.currentTime > ${beforeFallback[0]} &&
@@ -284,21 +261,19 @@ app.once('browser-window-created', (_, win) => {
       await playing(fast.title);
       const [time, source, pauses] = await js('[player.currentTime, player.currentSrc, playerPauses]');
       await setViewport(640, 540);
-      for (const mode of ['legacy', 'react']) {
-        await js(`setCompactPlayerMode('${mode}'); setSettingsView('${mode}');
-          setReactRouteMode('now', '${mode}'); setReactRouteMode('search', '${mode}')`);
+      for (const scroll of [120, 180]) {
         await route('settings');
-        await present(`#${mode}View .settings-list`);
-        await js('els.viewRoot.scrollTop = 120');
-        assert.equal(await js('els.viewRoot.scrollTop'), 120);
+        await present(`#reactView .settings-list`);
+        await js(`viewRoot.scrollTop = ${scroll}`);
+        assert.equal(await js('viewRoot.scrollTop'), scroll);
         await click('#miniPlayer');
-        await present(`#${mode}View .now-playing`);
-        assert.equal(await js('els.viewRoot.scrollTop'), 0);
+        await present(`#reactView .now-playing`);
+        assert.equal(await js('viewRoot.scrollTop'), 0);
         await click('[data-collapse-now]');
-        await present(`#${mode}View .settings-list`);
-        await when('els.viewRoot.scrollTop === 120');
+        await present(`#reactView .settings-list`);
+        await when(`viewRoot.scrollTop === ${scroll}`);
         await click('#miniPlayer');
-        await present(`#${mode}View .now-playing`);
+        await present(`#reactView .now-playing`);
         for (const type of ['keyDown', 'keyUp']) web.sendInputEvent({ type, keyCode: 'K', modifiers: ['control'] });
         await when('state.currentView === "search" && document.activeElement === globalSearch && globalSearch.offsetWidth > 0');
       }
@@ -312,7 +287,7 @@ app.once('browser-window-created', (_, win) => {
       await openNow();
       await present('#reactView .playback-error');
       assert.equal(await js('miniArtist.textContent === document.querySelector(".playback-error").textContent'), true);
-      console.log('Player navigation, controls, progress isolation, ordering, stale requests, lyrics, fallback and layouts passed');
+      console.log('Player navigation, controls, progress isolation, ordering, stale requests, lyrics, recovery and layouts passed');
       app.quit();
     } catch (error) {
       console.error(error);

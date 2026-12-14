@@ -14,7 +14,8 @@ const entryPage = path.join(__dirname, 'index.html');
 const customTitleBar = process.platform === 'linux' && !app.commandLine.hasSwitch('seyn-native-title-bar');
 
 if (process.platform === 'linux' && process.getuid && process.getuid() === 0) {
-  app.commandLine.appendSwitch('no-sandbox');
+  console.error('Seyn cannot run as root on Linux. Launch Seyn as a normal user to keep Chromium sandboxing enabled.');
+  app.quit();
 }
 
 function createWindow() {

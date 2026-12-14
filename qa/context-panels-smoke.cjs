@@ -69,16 +69,15 @@ app.once('browser-window-created', (_, win) => {
     await web.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', code, key: char, modifiers });
   };
   const sameAudio = () => when('player === panelProbe.audio && player.currentSrc === panelProbe.source && !player.paused && player.currentTime > panelProbe.time && panelProbe.pauses === 0');
-  async function probeFallback(panel, selector) {
-    const mount = panel === 'queue' ? 'mountQueue' : 'mountLyrics';
-    await js(`setReactPanelMode('${panel}', 'legacy');
-      window.SeynReactViews = { ...probedViews, ${mount}(host, props) {
-        return probedViews.${mount}(host, { ...props, getSnapshot() { throw new Error('Injected panel failure'); } });
-      } };
-      setReactPanelMode('${panel}', 'react');`);
-    await present(`#legacyPanel ${selector}`);
-    assert.equal(await js('document.querySelector("#reactPanel").childElementCount'), 0);
-    await js(`window.SeynReactViews = probedViews; setReactPanelMode('${panel}', 'react');`);
+  async function probeRecovery(panel, selector) {
+    await tab(panel === 'queue' ? 'lyrics' : 'queue');
+    await js(`window.readPanel = ui.${panel}.getSnapshot;
+      ui.${panel}.getSnapshot = () => { throw new Error('Injected panel failure'); }; void 0;`);
+    await tab(panel);
+    await present('#reactPanel [data-retry-view]');
+    assert.equal(await js('document.querySelectorAll("#reactPanel .queue-row, #reactPanel .lyric-line").length'), 0);
+    await js(`ui.${panel}.getSnapshot = readPanel; void 0;`);
+    await click('#reactPanel [data-retry-view]');
     await present(`#reactPanel ${selector}`);
     await sameAudio();
   }
@@ -90,29 +89,19 @@ app.once('browser-window-created', (_, win) => {
       await web.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
       await web.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
       await js(`window.panelReads = { queue: 0, queueRows: 0, lyrics: 0, boundaries: 0, subscriptions: 0 };
-        const original = window.SeynReactViews;
-        window.probedViews = {
-          ...original,
-          mountQueue(host, props) {
-            return original.mountQueue(host, {
-              ...props,
-              getSnapshot() { panelReads.queue++; return props.getSnapshot(); },
-              artUrl(...args) { panelReads.queueRows++; return props.artUrl(...args); },
-            });
-          },
-          mountLyrics(host, props) {
-            return original.mountLyrics(host, {
-              ...props,
-              getSnapshot() { panelReads.lyrics++; return props.getSnapshot(); },
-              cursor: { ...props.cursor, subscribe(listener) {
-                panelReads.subscriptions++;
-                const unsubscribe = props.cursor.subscribe(() => { panelReads.boundaries++; listener(); });
-                return () => { panelReads.subscriptions--; unsubscribe(); };
-              } },
-            });
-          },
+        const queueProps = ui.queue, lyricsProps = ui.lyrics;
+        ui.queue = { ...queueProps,
+          getSnapshot() { panelReads.queue++; return queueProps.getSnapshot(); },
+          artUrl(...args) { panelReads.queueRows++; return queueProps.artUrl(...args); },
         };
-        window.SeynReactViews = probedViews; void 0;`);
+        ui.lyrics = { ...lyricsProps,
+          getSnapshot() { panelReads.lyrics++; return lyricsProps.getSnapshot(); },
+          cursor: { ...lyricsProps.cursor, subscribe(listener) {
+            panelReads.subscriptions++;
+            const unsubscribe = lyricsProps.cursor.subscribe(() => { panelReads.boundaries++; listener(); });
+            return () => { panelReads.subscriptions--; unsubscribe(); };
+          } },
+        }; void 0;`);
       await click('#playerLyrics');
       await present('#reactPanel .empty');
       assert.match(await js('document.querySelector("#reactPanel .empty").textContent'), /No track selected/);
@@ -173,24 +162,24 @@ app.once('browser-window-created', (_, win) => {
       await current('Gamma #1');
       await order([]);
       await click('.hero-transport [data-action="repeat"]');
-      await when('state.queue.repeat === "one"');
+      await when('state.queue.repeat === "all"');
       const playbackId = await js('state.activePlaybackRequestId');
       await finishTrack();
-      await when(`state.playing && state.currentSong.title === "Gamma #1" && state.activePlaybackRequestId !== ${JSON.stringify(playbackId)}`);
+      await when(`state.playing && state.currentSong.title === "Alpha" && state.activePlaybackRequestId !== ${JSON.stringify(playbackId)}`);
       await click('.player-bar [data-action="repeat"]');
-      await when('state.queue.repeat === "all"');
+      await when('state.queue.repeat === "off"');
       await click('.player-bar [data-action="next"]');
-      await current('Alpha');
+      await current('Beta');
       await order(['Beta', 'Gamma #1']);
       await click('[data-clear-queue]');
       await order([]);
       await click('.player-bar [data-action="repeat"]');
-      await when('state.queue.repeat === "off"');
+      await when('state.queue.repeat === "all"');
 
       await js(`window.panelProbe = { audio: player, time: player.currentTime, source: player.currentSrc, pauses: 0 };
         player.addEventListener('pause', () => panelProbe.pauses++);`);
       await route('library');
-      await probeFallback('queue', '.queue-row.current');
+      await probeRecovery('queue', '.queue-row.current');
       await tab('lyrics');
       await present('#reactPanel .empty');
       assert.match(await js('document.querySelector("#reactPanel .empty").textContent'), /Lyrics unavailable/);
@@ -236,7 +225,7 @@ app.once('browser-window-created', (_, win) => {
 
       await js('panelProbe.time = player.currentTime; panelProbe.source = player.currentSrc; panelProbe.pauses = 0');
       const beforeFallback = requests.length;
-      await probeFallback('lyrics', '[data-lyric-index="12"].active');
+      await probeRecovery('lyrics', '[data-lyric-index="12"].active');
       await when('panelReads.subscriptions === 1');
       assert.equal(requests.length, beforeFallback);
       await playLyrics(2);
@@ -261,9 +250,11 @@ app.once('browser-window-created', (_, win) => {
             })()`);
             const actual = await layout('#reactPanel');
             assert.equal(actual[0], theme);
-            await js(`setReactPanelMode('${panel}', 'legacy')`);
-            assert.deepEqual(await layout('#legacyPanel'), actual);
-            await js(`setReactPanelMode('${panel}', 'react')`);
+            assert.ok(actual[4] > 0 && actual[4] < width && actual[5] > 0);
+            await tab(panel === 'lyrics' ? 'queue' : 'lyrics');
+            await tab(panel);
+            await present(`#reactPanel ${selector}`);
+            assert.deepEqual(await layout('#reactPanel'), actual);
           }
         }
       }
@@ -275,7 +266,7 @@ app.once('browser-window-created', (_, win) => {
       await when('!state.panelOpen && !document.querySelector(".workspace").inert');
       assert.equal(await js('player === panelProbe.audio && !player.paused'), true);
       assert.equal(requests.length, 4);
-      console.log('Queue ordering, drag, keyboard, repeat, advancement, lyric lifecycle, seeking, fallback and layouts passed');
+      console.log('Queue ordering, drag, keyboard, repeat, advancement, lyric lifecycle, seeking, recovery and layouts passed');
       app.quit();
     } catch (error) {
       console.error(error);

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { SettingsProps, Theme } from './contracts';
 
 function SettingRow({ title, description, children }: {
@@ -34,6 +34,7 @@ export function SettingsView({ subscribe, getSnapshot, actions }: SettingsProps)
         <p className="settings-group-title">Playback</p>
         <SettingRow title="Volume" description="Stored for the next session.">
           <input id="settingsVolume" type="range" min="0" max="1" step="0.01" value={settings.volume}
+            style={{ '--progress': `${settings.volume * 100}%` } as CSSProperties}
             onChange={(event) => actions.setVolume(event.currentTarget.value)} />
         </SettingRow>
         <SettingRow title="Repeat current song" description="Keep the current track playing when it ends.">

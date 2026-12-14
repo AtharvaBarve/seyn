@@ -1,4 +1,4 @@
-// Run with Electron and pass a fixture directory, an output directory, and legacy or react.
+// Run with Electron, a fixture directory and an output directory.
 const { app, dialog, ipcMain } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 
-const [fixtures, output, expectedView] = process.argv.slice(2);
+const [fixtures, output] = process.argv.slice(2);
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'seyn-settings-'));
 const settingsPath = path.join(profile, 'settings.json');
 const cache = path.join(profile, 'cache');
@@ -69,7 +69,12 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await js('typeof require'), 'undefined');
       assert.equal(await js('location.protocol'), 'file:');
       await until(() => js('!document.querySelector(".window-titlebar").hidden'), 'Linux title bar unavailable');
-      if (expectedView === 'legacy') await js('setSettingsView("legacy")');
+      const maximize = '[data-window="toggleMaximize"]';
+      await click(maximize);
+      await until(() => js(`document.querySelector('${maximize}').ariaLabel === "Restore window" &&
+        !!document.querySelector('${maximize} .restore-icon')`), 'Restore icon did not display');
+      await click(maximize);
+      await until(() => js(`document.querySelector('${maximize}').ariaLabel === "Maximize window"`), 'Window did not restore');
       await js(`const browse = settingsActions.browseFolder;
         settingsActions.browseFolder = () => (window.folderResult = browse()); void 0;`);
       const openSettings = async () => js(`new Promise(resolve => {
@@ -85,8 +90,7 @@ app.once('browser-window-created', (_, win) => {
       })`);
       const firstEntryMs = await openSettings();
       assert.ok(firstEntryMs >= 0, 'Settings never rendered');
-      const owner = () => js('document.querySelector(".settings-list").closest("#reactView") ? "react" : "legacy"');
-      assert.equal(await owner(), expectedView);
+      assert.ok(await js('!!document.querySelector("#reactView .settings-list")'));
       const entries = [];
       for (let i = 0; i < 24; i++) {
         await route('home');
@@ -107,13 +111,15 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await js('state.queue.repeat'), 'one');
       await click('.player-bar [data-action="repeat"]');
       await until(() => js('!autoReplaySetting.checked'), 'Repeat did not update from player');
-      assert.equal(await js('state.queue.repeat'), 'all');
+      assert.equal(await js('state.queue.repeat'), 'off');
       await click('#syncLyricsSetting');
       await until(() => saved().syncLyrics === false, 'Lyrics setting was not persisted');
+      assert.equal(await js('settingsVolume.style.getPropertyValue("--progress")'), '5%');
       await js(`Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(settingsVolume, '0.18');
         settingsVolume.dispatchEvent(new Event('input', { bubbles: true }))`);
       await until(() => saved().volume === 0.18, 'Volume was not persisted');
       assert.equal(await js('player.volume'), 0.18);
+      assert.equal(await js('settingsVolume.style.getPropertyValue("--progress")'), '18%');
       const beforeClear = saved();
       await click('[data-clear-history]');
       await until(() => saved().history.length === 0, 'History was not cleared');
@@ -170,22 +176,15 @@ app.once('browser-window-created', (_, win) => {
         seek.value = '15'; seek.dispatchEvent(new Event('input', { bubbles: true }));
       })`);
       assert.ok((await media()).time >= 14.9);
-      if (expectedView === 'react') {
-        await js('setSettingsView("legacy")');
-        assert.equal(await owner(), 'legacy');
-        assert.equal(await js('document.querySelector("#reactView").childElementCount'), 0);
-        await js('setSettingsView("react")');
-        await until(async () => await owner() === 'react', 'React did not remount');
-        await js(`setSettingsView("legacy");
-          const originalSettingsMount = window.SeynReactViews.mountSettings;
-          window.SeynReactViews = { mountSettings(container, props) {
-            return originalSettingsMount(container, { ...props, getSnapshot() { throw new Error('smoke fixture'); } });
-          } };
-          setSettingsView("react")`);
-        await until(() => js('!!document.querySelector("#legacyView .settings-list")'), 'Mount failure did not fall back');
-        assert.equal((await media()).pauses, before.pauses);
-        assert.equal((await media()).source, before.source);
-      }
+      await route('library');
+      await js(`ui.settings.getSnapshot = () => { throw new Error('Injected settings failure'); }; void 0;`);
+      await route('settings');
+      await until(() => js('!!document.querySelector("#reactView [data-retry-view]")'), 'Settings recovery missing');
+      await js('ui.settings.getSnapshot = settingsSnapshot.getSnapshot; void 0;');
+      await click('[data-retry-view]');
+      await until(() => js('!!document.querySelector(".settings-list")'), 'Settings did not recover');
+      assert.equal((await media()).pauses, before.pauses);
+      assert.equal((await media()).source, before.source);
       await setViewport(820, 680);
       await shot('compact');
       await click('#playerQueue');

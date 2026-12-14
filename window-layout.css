@@ -37,6 +37,8 @@ body {
 .window-controls [data-window="minimize"] span { background: #e9ba65; }
 .window-controls [data-window="toggleMaximize"] span { background: #78c99b; }
 .window-controls button:is(:hover, :focus-visible) span { transform: scale(1.14); font-size: 11px; }
+.window-controls .restore-icon { width: 9px; height: 9px; opacity: 0; }
+.window-controls button:is(:hover, :focus-visible) .restore-icon { opacity: 1; }
 .window-controls button:active span { transform: scale(.94); }
 
 .app-shell, .expanded-player .app-shell {

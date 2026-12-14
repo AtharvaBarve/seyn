@@ -73,12 +73,9 @@ app.once('browser-window-created', (_, win) => {
       const library = await rows();
       assert.deepEqual(library, ['Alpha', 'Beta', 'Gamma #1']);
 
-      // A legacy view updates the same store. React sees the result when mounted.
-      await js('setReactRouteMode("library", "legacy")');
-      await js('document.querySelectorAll("#legacyView [data-like]")[1].click()');
+      await js('document.querySelectorAll("#reactView [data-like]")[1].click()');
       await route('likes');
       assert.deepEqual(await rows(), ['Beta']);
-      await js('setReactRouteMode("library", "react")');
       await route('library');
       await present('#reactView [data-like].liked');
       await js('document.querySelector("#reactView [data-like]").focus()');
@@ -117,9 +114,8 @@ app.once('browser-window-created', (_, win) => {
 
       await js(`window.collectionProbe = { audio: player, time: player.currentTime, source: player.currentSrc, pauses: 0, rows: 0, subscriptions: 0 };
         player.addEventListener('pause', () => collectionProbe.pauses++);
-        window.originalReactViews = window.SeynReactViews;
-        window.SeynReactViews = { ...originalReactViews, mountTrackCollection(container, props) {
-          return originalReactViews.mountTrackCollection(container, {
+        const props = ui.library;
+        ui.library = {
             ...props,
             artUrl(...args) { collectionProbe.rows++; return props.artUrl(...args); },
             subscribe(listener) {
@@ -127,9 +123,8 @@ app.once('browser-window-created', (_, win) => {
               const unsubscribe = props.subscribe(listener);
               return () => { collectionProbe.subscriptions--; unsubscribe(); };
             },
-            getSnapshot: props.route === 'history' ? () => { throw new Error('Injected collection render failure'); } : props.getSnapshot,
-          });
-        } }; void 0;`);
+        };
+        ui.history.getSnapshot = () => { throw new Error('Injected collection render failure'); }; void 0;`);
       const providerCalls = metadataCalls;
       await route('library');
       await until('collectionProbe.subscriptions === 1');
@@ -147,12 +142,13 @@ app.once('browser-window-created', (_, win) => {
       await js('toggleLike(state.songs[2])');
 
       await click('.nav-item[data-route="history"]');
-      await present('#legacyView .track-row');
-      assert.deepEqual(await rows('#legacyView'), ['Beta', 'Alpha']);
+      await present('#reactView [data-retry-view]');
       assert.equal(await js('collectionProbe.subscriptions'), 0);
-      assert.equal(await js('document.querySelector("#reactView").childElementCount'), 0);
-      await js('window.SeynReactViews = originalReactViews; setReactRouteMode("history", "react")');
+      assert.equal(await js('document.querySelectorAll("#reactView .track-row").length'), 0);
+      await js('ui.history.getSnapshot = collectionSnapshots.history.getSnapshot; void 0;');
+      await click('[data-retry-view]');
       await present('#reactView .track-row');
+      assert.deepEqual(await rows(), ['Beta', 'Alpha']);
       assert.equal(await js('player === collectionProbe.audio && player.currentSrc === collectionProbe.source && !player.paused && player.currentTime > collectionProbe.time && collectionProbe.pauses === 0'), true);
       assert.equal(metadataCalls, providerCalls);
 
@@ -180,13 +176,14 @@ app.once('browser-window-created', (_, win) => {
             assert.equal(layout.theme, theme);
             assert.ok(layout.actionVisible);
             assert.equal(layout.display, 'grid');
-            await js(`setReactRouteMode("${name}", "legacy")`);
-            assert.deepEqual(await js(`(${details})('#legacyView')`), layout);
-            await js(`setReactRouteMode("${name}", "react")`);
+            assert.ok(layout.height > 0 && layout.columns !== 'none');
+            await route('settings');
+            await route(name);
+            assert.deepEqual(await js(`(${details})('#reactView')`), layout);
           }
         }
       }
-      console.log('Collections scan, keyboard, shared actions, ordering, artwork, rendering, fallback, playback and layouts passed');
+      console.log('Collections scan, keyboard, shared actions, ordering, artwork, rendering, recovery, playback and layouts passed');
       app.quit();
     } catch (error) {
       console.error(error);

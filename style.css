@@ -3,11 +3,9 @@
 /* Production state and accessibility refinements layered over the approved prototype. */
 .loading { min-height: 160px; display: grid; place-items: center; color: var(--text-3); }
 .error-state { min-height: 160px; display: grid; place-items: center; color: #e7a6b5; text-align: center; }
-.status-message { margin: 0 0 16px; color: var(--text-3); font-size: 12px; }
 .track-row { cursor: pointer; }
 .track-row button { cursor: pointer; }
 .track-row .row-action { border: 0; }
-.track-row .row-action.added { color: var(--primary); }
 .now-playing .playback-status { margin-top: 10px; color: var(--text-3); font-size: 12px; }
 .now-playing .playback-error { color: #e7a6b5; }
 .playlist-list { display: grid; gap: 10px; }
@@ -54,14 +52,13 @@ button, input, select { font-variant-numeric: tabular-nums; }
 .sidebar { padding: 24px 12px 16px; }
 .brand { padding: 0 12px 32px; font-size: 21px; }
 .nav-item { min-height: 42px; gap: 12px; padding-inline: 14px; border-radius: 12px; }
-.sidebar-footer { font-size: 11px; }
 .workspace { padding: 12px 24px 0; }
 .topbar { height: 58px; flex-basis: 58px; }
 .search-field { width: min(100%, 560px); min-height: 44px; border-radius: 14px; }
 .search-field input { font-size: 14px; }
 html[data-theme="light"] .search-field { background: var(--surface-2); }
 [hidden] { display: none !important; }
-#legacyView, #reactView, #legacyPanel, #reactPanel, #legacyPlayer, #reactPlayer { display: contents; }
+#app, #reactView, #reactPanel, #reactPlayer { display: contents; }
 .list { grid-template-columns: minmax(0,1fr); }
 body:not(.expanded-player) { --panel: clamp(314px, 29vw, 390px); }
 .track-row .row-action { width: 40px; height: 40px; }
@@ -310,3 +307,6 @@ body { font-weight: 400; line-height: 1.45; }
 .playlist-art img, .art-card img { aspect-ratio: 1; }
 .art-card-play { pointer-events: none; }
 @media (max-width: 1240px) { .playlist-list { grid-template-columns: repeat(auto-fit, minmax(170px, 220px)); } }
+
+.list.virtual-list { display: block; position: relative; overflow-anchor: none; }
+.virtual-list > [role="listitem"] { position: absolute; inset: 0 0 auto; }

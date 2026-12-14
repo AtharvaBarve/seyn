@@ -3,17 +3,16 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.SeynSettings = api;
 }(typeof window !== 'undefined' ? window : globalThis, () => {
-  function createSettingsActions({ state, api, publish, render, applyTheme, setVolume }) {
+  function createSettingsActions({ state, api, publish, applyTheme, setVolume }) {
     function persist(patch) {
       void api.setSettings(patch).catch((error) => console.warn('[settings] save failed', error));
     }
 
     function setRepeat(mode) {
-      const autoReplay = mode === 'one';
+      const autoReplay = mode !== 'off';
       state.queue.setRepeat(mode);
       publish({ autoReplay });
       persist({ autoReplay });
-      render();
     }
 
     return {
@@ -21,17 +20,16 @@
         publish({ theme });
         persist({ theme });
         applyTheme(theme);
-        render();
       },
       setVolume(value) {
         setVolume(value);
         persist({ volume: state.volume });
       },
       setAutoReplay(enabled) {
-        setRepeat(enabled ? 'one' : 'off');
+        setRepeat(enabled ? 'all' : 'off');
       },
       cycleRepeat() {
-        const nextMode = { off: 'one', one: 'all', all: 'off' };
+        const nextMode = { off: 'all', all: 'off' };
         setRepeat(nextMode[state.queue.repeat]);
       },
       setSyncLyrics(syncLyrics) {
@@ -43,19 +41,16 @@
         if (songs == null) return;
         const { musicFolder } = await api.getSettings();
         publish({ songs, musicFolder });
-        render();
       },
       async clearCache() {
         await api.clearCache([state.currentSong?.videoId].filter(Boolean));
         const files = await api.getCacheFiles();
         publish({ cacheInfo: `${files.length} cached files` });
-        render();
       },
       clearHistory() {
         const cleared = { history: [], playCounts: {} };
         publish(cleared);
         persist(cleared);
-        render();
       },
     };
   }

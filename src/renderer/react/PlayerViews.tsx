@@ -12,7 +12,7 @@ type Selection<T> = {
 type Controls = Readonly<{
   playing: boolean;
   shuffle: boolean;
-  repeat: 'off' | 'one' | 'all';
+  repeat: 'off' | 'all';
   volume: number;
   muted: boolean;
   openPanel: Panel | null;
@@ -34,7 +34,7 @@ type ExpandedTrack = Readonly<{
   artworkAlt: string;
 }>;
 
-type PlayerIcon = 'play' | 'pause' | 'shuffle' | 'previous' | 'next' | 'repeat' | 'repeatOne' | 'mute' | 'volume' |
+type PlayerIcon = 'play' | 'pause' | 'shuffle' | 'previous' | 'next' | 'repeat' | 'mute' | 'volume' |
   'lyrics' | 'queue' | 'down' | 'heart' | 'more';
 
 interface PlayerProps {
@@ -87,7 +87,7 @@ function Transport({ actions, icons, controls, expanded = false }: ControlProps)
       </button>
       <button className={`transport-button${controls.repeat !== 'off' ? ' active' : ''}`} data-action="repeat"
         title={`Repeat ${controls.repeat}`} aria-label={`Repeat ${controls.repeat}`} aria-pressed={controls.repeat !== 'off'} onClick={actions.repeat}>
-        {collectionIcon(controls.repeat === 'one' ? icons.repeatOne : icons.repeat)}
+        {collectionIcon(icons.repeat)}
       </button>
     </div>
   );

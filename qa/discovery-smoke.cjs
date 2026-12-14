@@ -156,22 +156,20 @@ app.once('browser-window-created', (_, win) => {
       const callsBefore = requests.length;
       await js(`window.discoveryProbe = { audio: player, source: player.currentSrc, time: player.currentTime, pauses: 0, renders: 0, reads: 0 };
         player.addEventListener('pause', () => discoveryProbe.pauses++);
-        window.originalViews = SeynReactViews;
-        window.probedViews = { ...originalViews };
-        for (const name of ['mountHome', 'mountSearch']) {
-          probedViews[name] = (container, props) => originalViews[name](container, {
+        for (const name of ['home', 'search']) {
+          const props = ui[name];
+          ui[name] = {
             ...props,
             artUrl(...args) { discoveryProbe.renders++; return props.artUrl(...args); },
             getSnapshot() { discoveryProbe.reads++; return props.getSnapshot(); },
-          });
-        }
-        window.SeynReactViews = probedViews; void 0;`);
-      for (const [route, css, mount, expected] of [
-        ['search', '.search-view', 'mountSearch', [beta.title, alpha.title, gamma.title]],
-        ['home', '.home-view', 'mountHome', [alpha.title, gamma.title]],
+          };
+        } void 0;`);
+      for (const [route, css, expected] of [
+        ['search', '.search-view', [beta.title, alpha.title, gamma.title]],
+        ['home', '.home-view', [alpha.title, gamma.title]],
       ]) {
+        await navigateTo('settings');
         await navigateTo(route);
-        await js(`setReactRouteMode('${route}', 'legacy'); setReactRouteMode('${route}', 'react');`);
         await present(`#reactView ${css} .track-row`);
         await wait(60);
         const counters = () => js('[discoveryProbe.reads, discoveryProbe.renders]');
@@ -180,14 +178,13 @@ app.once('browser-window-created', (_, win) => {
         await wait(80);
         assert.deepEqual(await counters(), before);
 
-        await js(`setReactRouteMode('${route}', 'legacy');
-          window.SeynReactViews = { ...originalViews, ${mount}(host, props) {
-            return originalViews.${mount}(host, { ...props, getSnapshot() { throw new Error('Injected view failure'); } });
-          } };
-          setReactRouteMode('${route}', 'react');`);
-        await present(`#legacyView ${css} .track-row`);
-        assert.deepEqual(await rows('#legacyView'), expected);
-        await js(`window.SeynReactViews = probedViews; setReactRouteMode('${route}', 'react');`);
+        await navigateTo('settings');
+        await js(`window.readView = ui.${route}.getSnapshot;
+          ui.${route}.getSnapshot = () => { throw new Error('Injected view failure'); }; void 0;`);
+        await navigateTo(route);
+        await present('#reactView [data-retry-view]');
+        await js(`ui.${route}.getSnapshot = readView; void 0;`);
+        await click('[data-retry-view]');
         await present(`#reactView ${css} .track-row`);
         assert.deepEqual(await rows(), expected);
       }
@@ -210,15 +207,17 @@ app.once('browser-window-created', (_, win) => {
             })()`);
             const reactStyle = await style('#reactView');
             assert.equal(reactStyle[0], theme);
-            await js(`setReactRouteMode('${route}', 'legacy')`);
-            assert.deepEqual(await style('#legacyView'), reactStyle);
-            await js(`setReactRouteMode('${route}', 'react')`);
+            assert.ok(reactStyle[4] > 0 && reactStyle[4] <= width);
+            await navigateTo('settings');
+            await navigateTo(route);
+            await present(`#reactView ${selector}`);
+            assert.deepEqual(await style('#reactView'), reactStyle);
           }
         }
       }
       assert.equal(requests.length, callsBefore);
       assert.equal(requests.filter(({ category }) => category === 'recommendations').length, 2);
-      console.log('Search and Home interactions, request lifecycle, playback, fallbacks and layouts passed');
+      console.log('Search and Home interactions, request lifecycle, playback, recovery and layouts passed');
       app.quit();
     } catch (error) {
       console.error(error);

@@ -1,3 +1,4 @@
+import { VirtualList } from './VirtualList';
 import { memo, useMemo } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 
@@ -146,5 +147,8 @@ export function TrackCollection({
       icons={icons} artUrl={artUrl} fallbackArt={fallbackArt} formatTime={formatTime} />;
   }
 
-  return <div className="list" onClick={activate}>{rows.map(renderRow)}</div>;
+  if (rows.length >= 100) {
+    return <VirtualList rows={rows} render={index => renderRow(rows[index], index)} onClick={activate} />;
+  }
+  return <div className="list" data-count={rows.length} onClick={activate}>{rows.map(renderRow)}</div>;
 }

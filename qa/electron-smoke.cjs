@@ -53,7 +53,7 @@ app.once('browser-window-created', (_, win) => {
       await click('[data-play]')
       await until('state.playing')
       await js("seek.value=15;seek.dispatchEvent(new Event('input', { bubbles: true }))")
-      const position = await js('els.player.currentTime')
+      const position = await js('player.currentTime')
       await click('#miniPlayer')
       await click('.hero-transport [data-action=toggle]')
       await shot('pause')
@@ -63,10 +63,10 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(label, 'Play')
       await route('library')
       await js("document.querySelectorAll('[data-play]')[2].click()")
-      await until('state.playing && els.player.currentSrc.includes("%23")')
+      await until('state.playing && player.currentSrc.includes("%23")')
       for (let i=0; i<5; i++) {
         await js("for(let i=0;i<20;i++)document.querySelectorAll('[data-play]')[i%2].click()")
-        await until('state.playing && state.queue.current().track.id === state.songs[1].id && els.player.currentSrc === new URL(state.songs[1].path,location.href).href')
+        await until('state.playing && state.queue.current().track.id === state.songs[1].id && player.currentSrc === new URL(state.songs[1].path,location.href).href')
       }
       log('100 selections passed')
       await click('#playerQueue')
@@ -91,8 +91,8 @@ app.once('browser-window-created', (_, win) => {
       await click('[data-playlist-down="0"]')
       await shot('mix')
       assert.ok(await js(`!document.querySelector('.workspace').inert &&
-        (els.panel.inert || document.querySelector('.playlist-actions').getBoundingClientRect().right <=
-          els.panel.getBoundingClientRect().left)`))
+        (contextPanel.inert || document.querySelector('.playlist-actions').getBoundingClientRect().right <=
+          contextPanel.getBoundingClientRect().left)`))
       assert.equal(await js('api.getSettings().then(s=>s.playlists[0].songs[0].title)'), 'Beta')
       await click('[data-playlist-remove="1"]')
       await click('[data-playlist-back]')
@@ -107,7 +107,7 @@ app.once('browser-window-created', (_, win) => {
         thumbnail: require('node:url').pathToFileURL(path.resolve(__dirname, '../prototype/assets/ocean.svg')).href,
         lyricsLines: [{start:0,text:'First line'}, {start:3,text:'Second line'}] }
       await js('playSong(' + JSON.stringify(fixture) + ')')
-      await until('state.playing && els.player.currentSrc.includes("audit000001")')
+      await until('state.playing && player.currentSrc.includes("audit000001")')
       await click('#miniPlayer')
       await click('[data-panel=lyrics]')
       await shot('ocean')
