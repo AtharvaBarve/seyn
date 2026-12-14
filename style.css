@@ -61,6 +61,7 @@ button, input, select { font-variant-numeric: tabular-nums; }
 .search-field input { font-size: 14px; }
 html[data-theme="light"] .search-field { background: var(--surface-2); }
 [hidden] { display: none !important; }
+#legacyView, #reactView { display: contents; }
 .list { grid-template-columns: minmax(0,1fr); }
 body:not(.expanded-player) { --panel: clamp(314px, 29vw, 390px); }
 .track-row .row-action { width: 40px; height: 40px; }

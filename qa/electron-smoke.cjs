@@ -33,7 +33,7 @@ app.once('browser-window-created', (_, win) => {
       await shot('home')
       await route('settings')
       for (const mode of ['light','oled','dark']) {
-        await js("themeSelect.value='"+mode+"';themeSelect.dispatchEvent(new Event('change'))")
+        await js("themeSelect.value='"+mode+"';themeSelect.dispatchEvent(new Event('change',{bubbles:true}))")
         if (mode === 'light') await shot(mode)
         assert.equal(await js('document.documentElement.dataset.theme'), mode)
       }

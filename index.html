@@ -38,7 +38,10 @@
         <div class="search-field"><span data-icon="search" aria-hidden="true"></span><input id="globalSearch" type="search" spellcheck="false" autocomplete="off" placeholder="Search music, artists, videos…" aria-label="Search music"><button id="clearSearch" class="icon-button subtle" aria-label="Clear search" hidden><span data-icon="close"></span></button></div>
         <div class="top-actions"><button class="icon-button" data-route="settings" aria-label="Open settings"><span data-icon="settings"></span></button></div>
       </header>
-      <div id="viewRoot" class="view-root"></div>
+      <div id="viewRoot" class="view-root">
+        <div id="legacyView"></div>
+        <div id="reactView" hidden></div>
+      </div>
     </main>
     <aside id="contextPanel" class="context-panel" aria-label="Now playing context">
       <div class="panel-header"><div class="panel-tabs" role="tablist"><button class="panel-tab active" data-panel="lyrics" role="tab" aria-selected="true">Lyrics</button><button class="panel-tab" data-panel="queue" role="tab" aria-selected="false">Queue</button></div><button id="closeContextPanel" class="icon-button panel-close" aria-label="Collapse context panel"><span data-icon="close"></span></button></div>
@@ -52,6 +55,9 @@
   </footer>
   <audio id="player" preload="metadata"></audio>
   <script src="src/renderer/windowControls.js"></script>
-  <script src="src/shared/playbackPolicy.js"></script><script src="src/renderer/state/store.js"></script><script src="src/renderer/queue/queueModel.js"></script><script src="src/renderer/metadata/metadataController.js"></script><script src="src/renderer/playback/playbackController.js"></script><script src="renderer.js"></script>
+  <script src="src/renderer/settings/settingsActions.js"></script>
+  <script defer src="renderer-build/react-views.js"></script>
+  <script src="src/shared/playbackPolicy.js"></script><script src="src/renderer/state/store.js"></script><script src="src/renderer/queue/queueModel.js"></script><script src="src/renderer/metadata/metadataController.js"></script><script src="src/renderer/playback/playbackController.js"></script>
+  <script defer src="renderer.js"></script>
 </body>
 </html>
