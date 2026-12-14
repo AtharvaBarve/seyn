@@ -8,9 +8,13 @@
   },
   "main": "main.js",
   "scripts": {
+    "prestart": "npm run build:renderer",
     "start": "electron .",
     "test": "node --test",
-    "check": "node --check main.js && node --check preload.js && node --check renderer.js",
+    "check": "node --check main.js && node --check preload.js && node --check renderer.js && node --check src/renderer/settings/settingsActions.js && node --check src/renderer/playlists/playlistActions.js",
+    "typecheck": "tsc -p tsconfig.renderer.json",
+    "build:renderer": "vite build && node --check renderer-build/react-views.js",
+    "prebuild": "npm run build:renderer",
     "build": "electron-builder"
   },
   "dependencies": {
@@ -20,17 +24,32 @@
     "yt-search": "^2.13.1"
   },
   "devDependencies": {
+    "@tanstack/react-virtual": "3.13.18",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "electron": "42.0.0",
-    "electron-builder": "^26.0.12"
+    "electron-builder": "^26.0.12",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.2"
   },
   "build": {
     "appId": "com.seyn.app",
     "productName": "Seyn",
     "files": [
       "**/*",
+      "!cache{,/**/*}",
+      "!**/__pycache__{,/**/*}",
+      "!.*{,/**/*}",
+      "!src/renderer/react{,/**/*}",
       "!**/.git{,/**/*}",
       "!**/.venv{,/**/*}",
       "!**/build{,/**/*}",
+      "!dist{,/**/*}",
+      "!out{,/**/*}",
+      "!qa{,/**/*}",
+      "!*-player-script.js",
       "!scripts{,/**/*}",
       "!python-runtime{,/**/*}",
       "!test{,/**/*}",
@@ -41,7 +60,8 @@
     "extraResources": [
       {
         "from": "scripts",
-        "to": "scripts"
+        "to": "scripts",
+        "filter": ["**/*.py"]
       },
       {
         "from": "python-runtime",

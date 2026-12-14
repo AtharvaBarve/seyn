@@ -102,10 +102,10 @@
       resetShuffle();
     };
     model.setRepeat = (mode) => { model.repeat = ['off', 'one', 'all'].includes(mode) ? mode : 'off'; };
-    model.next = () => {
+    model.next = ({ automatic = false } = {}) => {
       const index = currentIndex();
       if (index < 0 || model.items.length === 0) return null;
-      if (model.repeat === 'one') return order()[index];
+      if (automatic && model.repeat === 'one') return order()[index];
       return order()[index + 1] || (model.repeat === 'all' ? order()[0] : null);
     };
     model.previous = () => {
