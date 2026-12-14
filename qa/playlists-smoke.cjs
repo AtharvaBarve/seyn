@@ -157,12 +157,13 @@ app.once('browser-window-created', (_, win) => {
       await until(() => disk().playlists.some(p => p.name === 'Lifecycle'), 'Creation was not saved');
       const id = disk().playlists.find(p => p.name === 'Lifecycle').id;
       await route('library');
+      await element('#reactView [data-add-playlist]');
       for (let i = 0; i < 2; i++) {
-        await js(`document.querySelectorAll('#legacyView [data-add-playlist]')[${i}].click()`);
+        await js(`document.querySelectorAll('#reactView [data-add-playlist]')[${i}].click()`);
         await element('dialog[open]');
         await click(`[data-pick-playlist="${id}"]`);
       }
-      await js('document.querySelector("#legacyView [data-add-playlist]").click()');
+      await js('document.querySelector("#reactView [data-add-playlist]").click()');
       assert.equal(await js(`document.querySelector('[data-pick-playlist="${id}"]').disabled`), true);
       await click('[data-playlist-cancel]');
       await route('playlists');

@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react';
-import type { MouseEvent } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 
 export type Track = Readonly<{
   id?: string;
@@ -26,12 +26,33 @@ type TrackActions = {
   editTrack?: (index: number, offset: number) => void;
 };
 
+export type TrackKeyActions = {
+  play: (key: string) => void;
+  like: (key: string) => void;
+  add: (key: string) => void;
+};
+
+export type TrackCollectionSnapshot = Readonly<{
+  tracks: readonly Track[];
+  liked: readonly string[] | null;
+  currentKey: string | null;
+  playing: boolean;
+}>;
+
+export function bindTrackActions(tracks: readonly Track[], trackKey: TrackPresentation['trackKey'], actions: TrackKeyActions): TrackActions {
+  const atIndex = (action: (key: string) => void) => (index: number) => {
+    const track = tracks[index];
+    if (track) action(trackKey(track));
+  };
+  return { play: atIndex(actions.play), like: atIndex(actions.like), add: atIndex(actions.add) };
+}
+
 export function collectionIcon(path: string) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML={{ __html: path }} />;
 }
 
-export function EmptyState({ title, description }: { title: string; description: string }) {
-  return <div className="empty"><div><strong>{title}</strong><span>{description}</span></div></div>;
+export function EmptyState({ title, description, children }: { title: string; description: string; children?: ReactNode }) {
+  return <div className="empty"><div><strong>{title}</strong><span>{description}</span>{children}</div></div>;
 }
 
 export function TrackArtwork({ url, fallback, alt = '' }: { url: string; fallback: string; alt?: string }) {
@@ -82,11 +103,7 @@ const TrackRow = memo(function TrackRow({
   );
 });
 
-interface TrackCollectionProps extends TrackPresentation {
-  tracks: readonly Track[];
-  liked: readonly string[] | null;
-  currentKey: string | null;
-  playing: boolean;
+interface TrackCollectionProps extends TrackPresentation, TrackCollectionSnapshot {
   actions: TrackActions;
 }
 

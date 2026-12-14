@@ -13,8 +13,15 @@ log(profile)
 app.once('browser-window-created', (_, win) => {
   const web = win.webContents
   const js = expression => web.executeJavaScript(expression, true)
-  const click = selector => js('document.querySelector(' + JSON.stringify(selector) + ').click()')
-  const route = name => click('[data-route=' + name + ']')
+  const click = async selector => {
+    const node = 'document.querySelector(' + JSON.stringify(selector) + ')'
+    await until('!!' + node)
+    await js(node + '.click()')
+  }
+  const route = async name => {
+    await click('.nav-item[data-route=' + name + ']')
+    await until('!!document.querySelector("#viewRoot .view")')
+  }
   async function until(expression) {
     for (let i = 0; i < 200; i++) {
       if (await js(expression)) return
@@ -38,14 +45,14 @@ app.once('browser-window-created', (_, win) => {
         assert.equal(await js('document.documentElement.dataset.theme'), mode)
       }
       await js('api.setSettings(' + JSON.stringify({ musicFolder: folder, volume: 0.02 }) + ')')
-      await js('api.getLocalSongs().then(s=>{state.songs=s; playback.volume(.02)})')
+      await js('api.getLocalSongs().then(s=>{publishState({songs:s}); playback.volume(.02)})')
       await route('library')
       await shot('library')
       assert.ok(await js("document.querySelector('.track-row img').naturalWidth > 0"))
       assert.ok(await js("document.querySelector('.track-row button[data-play]') !== null"))
       await click('[data-play]')
       await until('state.playing')
-      await js("els.seek.value=15;els.seek.dispatchEvent(new Event('input'))")
+      await js("seek.value=15;seek.dispatchEvent(new Event('input', { bubbles: true }))")
       const position = await js('els.player.currentTime')
       await click('#miniPlayer')
       await click('.hero-transport [data-action=toggle]')

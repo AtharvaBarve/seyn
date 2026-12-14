@@ -40,7 +40,7 @@
       },
       async browseFolder() {
         const songs = await api.browseMusicFolder();
-        if (!songs) return;
+        if (songs == null) return;
         const { musicFolder } = await api.getSettings();
         publish({ songs, musicFolder });
         render();
@@ -52,8 +52,9 @@
         render();
       },
       clearHistory() {
-        publish({ history: [] });
-        persist({ history: [] });
+        const cleared = { history: [], playCounts: {} };
+        publish(cleared);
+        persist(cleared);
         render();
       },
     };

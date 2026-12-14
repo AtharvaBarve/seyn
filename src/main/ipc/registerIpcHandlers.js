@@ -31,7 +31,7 @@ function registerIpcHandlers({ ipcMain, windowProvider, settings, cache, library
       properties: ['openDirectory'],
       title: 'Select music folder',
     });
-    if (canceled || !filePaths[0]) return [];
+    if (canceled || !filePaths[0]) return null;
     const folder = filePaths[0];
     const songs = library.scanMusicFolder(folder);
     settings.update({ musicFolder: folder });

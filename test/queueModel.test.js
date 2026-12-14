@@ -92,8 +92,12 @@ test('queue navigation is deterministic for repeat modes and boundaries', () => 
   queue.setRepeat('all');
   assert.equal(queue.next().track.id, 'one');
   queue.setRepeat('one');
-  assert.equal(queue.next().track.id, 'two');
+  assert.equal(queue.next(), null);
+  assert.equal(queue.next({ automatic: true }).track.id, 'two');
   assert.equal(queue.previous().track.id, 'one');
+  queue.setCurrent(queue.items[0]);
+  assert.equal(queue.next().track.id, 'two');
+  assert.equal(queue.next({ automatic: true }).track.id, 'one');
 });
 
 test('queue supports play-next, removal, reordering and clear-upcoming', () => {

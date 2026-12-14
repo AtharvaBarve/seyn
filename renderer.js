@@ -1,7 +1,7 @@
 const FALLBACK_ART = new URL('runtime-assets/no-cover.svg', location.href).href;
 document.addEventListener('error', ({ target }) => {
   if (target instanceof HTMLImageElement && target.isConnected &&
-      !target.closest('#reactView') && target.src !== FALLBACK_ART) target.src = FALLBACK_ART;
+      !target.closest('#reactView, #reactPanel, #reactPlayer') && target.src !== FALLBACK_ART) target.src = FALLBACK_ART;
 }, true);
 const { createStore } = window.SeynStore;
 const { createQueueModel, entryId } = window.SeynQueueModel;
@@ -25,6 +25,7 @@ const icons = {
   shuffle: '<path d="M4 7h2.3c3.6 0 4.4 6 8 6H20M17 4l3 3-3 3M4 17h2.3c1.2 0 2.1-.6 2.8-1.5M17 14l3 3-3 3"/>',
   previous: '<path d="M6 5v14M10 12l9-7v14l-9-7Z"/>',
   next: '<path d="M18 5v14M14 12 5 5v14l9-7Z"/>',
+  repeatOne: '<path d="M4 5h14l-3-3m3 3-3 3M20 19H6l3 3m-3-3 3-3M10 10l2-1v6"/>',
   repeat: '<path d="M4 7h14l-3-3m3 3-3 3M20 17H6l3 3m-3-3 3-3"/>',
   play: '<path d="m8 5 11 7-11 7V5Z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M8 5v14M16 5v14" stroke-width="2.5"/>',
@@ -48,57 +49,154 @@ const state = {
   position: 0, duration: 0, volume: 0.8, muted: false, theme: 'dark', syncLyrics: true,
   autoReplay: false, songs: [], videos: [], searchResults: [], query: '', searchCategory: 'songs',
   searchStatus: 'idle', recommendations: [], similarSongs: [], liked: [], likedSongs: [],
-  history: [], playlists: [], playCounts: {}, selectedPlaylistId: null, lyricsToken: 0, activeLyricIndex: -1,
+  history: [], playlists: [], playCounts: {}, selectedPlaylistId: null, lyricsToken: 0, lyricsStatus: 'idle', activeLyricIndex: -1,
   similarToken: 0, recommendationToken: 0, queue: createQueueModel(), palette: null,
 };
 const store = createStore(state);
 const settingsSnapshot = store.selectSnapshot(({ theme, volume, autoReplay, syncLyrics, musicFolder, cacheInfo }) => ({
   theme, volume, autoReplay, syncLyrics, musicFolder, cacheInfo,
 }));
-const playlistTrackKeys = new WeakMap();
-let visiblePlaylistLikes = null;
-const playlistSnapshot = store.selectSnapshot(({ playlists, selectedPlaylistId, liked, currentSong, playing }) => {
-  const selected = selectedPlaylistId && playlists.find((playlist) => playlist.id === selectedPlaylistId) || null;
-  const songs = selected?.songs;
-  let currentKey = null;
-  let matchingLikes = null;
-  if (songs?.length && (liked.length || currentSong)) {
-    let keys = playlistTrackKeys.get(songs);
-    if (!keys) {
-      keys = new Set(songs.map(trackKey));
-      playlistTrackKeys.set(songs, keys);
-    }
-    const key = currentSong && trackKey(currentSong);
-    if (keys.has(key)) currentKey = key;
-    const matches = liked.filter((id) => keys.has(id));
-    if (matches.length) {
-      if (!visiblePlaylistLikes || matches.length !== visiblePlaylistLikes.length ||
-          matches.some((id, index) => id !== visiblePlaylistLikes[index])) {
-        visiblePlaylistLikes = Object.freeze(matches);
+const collectionFields = { library: 'songs', history: 'history', likes: 'likedSongs' };
+const collectionTrackKeys = new WeakMap();
+function createCollectionIndicatorSelector() {
+  let visibleLikes = null;
+  return (tracks, { liked, currentSong, playing }) => {
+    let currentKey = null;
+    let matchingLikes = null;
+    if (tracks?.length && (liked.length || currentSong)) {
+      let keys = collectionTrackKeys.get(tracks);
+      if (!keys) {
+        keys = new Set(tracks.map(trackKey));
+        collectionTrackKeys.set(tracks, keys);
       }
-      matchingLikes = visiblePlaylistLikes;
+      const key = currentSong && trackKey(currentSong);
+      if (keys.has(key)) currentKey = key;
+      const matches = liked.filter((id) => keys.has(id));
+      if (matches.length) {
+        if (!visibleLikes || matches.length !== visibleLikes.length ||
+            matches.some((id, index) => id !== visibleLikes[index])) {
+          visibleLikes = Object.freeze(matches);
+        }
+        matchingLikes = visibleLikes;
+      }
     }
-  }
-  visiblePlaylistLikes = matchingLikes;
+    visibleLikes = matchingLikes;
+    return { liked: matchingLikes, currentKey, playing: Boolean(currentKey && playing) };
+  };
+}
+const playlistIndicators = createCollectionIndicatorSelector();
+const playlistSnapshot = store.selectSnapshot((current) => {
+  const { playlists, selectedPlaylistId } = current;
+  const selected = selectedPlaylistId && playlists.find((playlist) => playlist.id === selectedPlaylistId) || null;
+  return { playlists: selected ? null : playlists, selected, ...playlistIndicators(selected?.songs, current) };
+});
+const collectionSnapshots = Object.fromEntries(Object.entries(collectionFields).map(([route, field]) => {
+  const indicators = createCollectionIndicatorSelector();
+  return [route, store.selectSnapshot((current) => {
+    const tracks = current[field];
+    return { tracks, ...indicators(tracks, current) };
+  })];
+}));
+const searchIndicators = createCollectionIndicatorSelector();
+const searchSnapshot = store.selectSnapshot((current) => {
+  const { searchResults: tracks, searchStatus: status, searchCategory: category } = current;
+  return { tracks, status, category, ...searchIndicators(tracks, current) };
+});
+function createShelfSelector(limit) {
+  let cached;
+  return (excludedKey, ...groups) => {
+    const tracks = [];
+    const seen = new Set(excludedKey ? [excludedKey] : []);
+    shelf: for (const group of groups) {
+      for (const song of group) {
+        const key = trackKey(song);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        tracks.push(song);
+        if (tracks.length === limit) break shelf;
+      }
+    }
+    const previous = cached?.deref();
+    if (previous?.length === tracks.length && tracks.every((track, index) => track === previous[index])) return previous;
+    const shelfTracks = Object.freeze(tracks);
+    cached = new WeakRef(shelfTracks);
+    return shelfTracks;
+  };
+}
+const continueListeningShelf = createShelfSelector(5);
+const madeForYouShelf = createShelfSelector(10);
+const homeIndicators = createCollectionIndicatorSelector();
+const homeSnapshot = store.selectSnapshot((current) => {
+  const { history, recommendations, similarSongs, songs, currentSong } = current;
+  const continueListening = continueListeningShelf(null, history);
+  const tracks = madeForYouShelf(currentSong && trackKey(currentSong), recommendations, similarSongs, songs);
   return {
-    playlists: selected ? null : playlists,
-    selected,
-    liked: matchingLikes,
-    currentKey,
-    playing: Boolean(currentKey && playing),
+    continueListening, tracks,
+    hasLocalSongs: songs.length > 0,
+    hasRecommendations: recommendations.length > 0,
+    ...homeIndicators(tracks, current),
+  };
+});
+let cachedUpcoming;
+const queueSnapshot = store.selectSnapshot(({ queue, playbackStatus, playing }) => {
+  const current = queue.current();
+  const upcoming = queue.upcoming();
+  const previous = cachedUpcoming?.deref();
+  const sameOrder = previous?.length === upcoming.length && upcoming.every((entry, index) => entry === previous[index]);
+  const entries = sameOrder ? previous : Object.freeze(upcoming);
+  if (!sameOrder) cachedUpcoming = new WeakRef(entries);
+  const label = playbackStatus === 'error' ? 'Unavailable' : playing ? 'Playing now' : 'Current track';
+  return { current, upcoming: entries, label };
+});
+const emptyLyricLines = Object.freeze([]);
+const lyricsSnapshot = store.selectSnapshot(({ currentSong, lyricsStatus, syncLyrics }) => ({
+  track: currentSong ? trackKey(currentSong) : null,
+  status: lyricsStatus,
+  text: currentSong?.lyrics || '',
+  lines: currentSong?.lyricsLines || emptyLyricLines,
+  sync: syncLyrics,
+}));
+const lyricCursorListeners = new Set();
+const lyricCursor = {
+  getSnapshot: () => state.activeLyricIndex,
+  subscribe(listener) {
+    lyricCursorListeners.add(listener);
+    return () => lyricCursorListeners.delete(listener);
+  },
+};
+const playerControlsSnapshot = store.selectSnapshot(({ playing, queue, volume, muted, panelOpen, panel }) => ({
+  playing, shuffle: queue.shuffle, repeat: queue.repeat, volume, muted, openPanel: panelOpen ? panel : null,
+}));
+const compactTrackSnapshot = store.selectSnapshot(({ currentSong, playbackStatus, playbackError }) => ({
+  title: currentSong?.title || 'Nothing playing',
+  artworkAlt: currentSong?.title || '',
+  artwork: artUrl(currentSong),
+  subtitle: playbackError || (playbackStatus === 'preparing' ? 'Preparing playback…' : currentSong?.artist || 'Select a song'),
+}));
+const expandedTrackSnapshot = store.selectSnapshot(({ currentSong, previousView, liked, playbackStatus, playbackError }) => {
+  const key = currentSong ? trackKey(currentSong) : null;
+  const artwork = artworkSources(currentSong);
+  return {
+    key, previousView, liked: key !== null && liked.includes(key), playbackStatus, playbackError,
+    title: currentSong?.title || 'Untitled', artist: currentSong?.artist || 'Unknown artist',
+    artworkAlt: currentSong?.title || 'track', album: currentSong?.album || '',
+    artwork: artwork.low, highArtwork: artwork.high !== artwork.low ? artwork.high : '',
   };
 });
 const els = {
+  viewRoot: document.getElementById('viewRoot'),
   root: document.getElementById('legacyView'), reactView: document.getElementById('reactView'),
-  panel: document.getElementById('contextPanel'), panelContent: document.getElementById('panelContent'),
+  panel: document.getElementById('contextPanel'), legacyPanel: document.getElementById('legacyPanel'), reactPanel: document.getElementById('reactPanel'),
   search: document.getElementById('globalSearch'), clearSearch: document.getElementById('clearSearch'), player: document.getElementById('player'),
-  miniArt: document.getElementById('miniArt'), miniTitle: document.getElementById('miniTitle'), miniArtist: document.getElementById('miniArtist'),
-  play: document.getElementById('playButton'), seek: document.getElementById('seek'), elapsed: document.getElementById('elapsed'), duration: document.getElementById('duration'),
-  volume: document.getElementById('volume'), mute: document.getElementById('muteButton'), likeCount: document.getElementById('likeCount'),
+  legacyPlayer: document.getElementById('legacyPlayer'), reactPlayer: document.getElementById('reactPlayer'),
+  likeCount: document.getElementById('likeCount'),
 };
 const api = window.electronAPI;
 const settingsActions = window.SeynSettings.createSettingsActions({
-  state, api, publish: publishState, render,
+  state, api, publish(patch) {
+    publishState(patch);
+    if (Object.hasOwn(patch, 'syncLyrics') && state.panelOpen && !unmountReactPanel) renderPanel();
+  }, render,
   applyTheme: (mode) => themeController?.applyMode(mode),
   setVolume: (value) => playback.volume(value),
 });
@@ -116,8 +214,6 @@ const metadata = window.SeynMetadata.createMetadataController({ api, onMetric: e
 let themeController = null;
 let playback;
 let performanceSequence = 0;
-let draggedQueueEntry = null;
-let artworkToken = 0;
 
 function emitPerformanceMetric(metric) { const event = { timestamp: new Date().toISOString(), ...metric }; console.info('[seyn-performance]', JSON.stringify(event)); api.emitPerformanceMetric?.(metric); }
 function performanceNow() { return window.performance?.now?.() ?? Date.now(); }
@@ -157,12 +253,11 @@ function artCard(song) { return `<button class="art-card" data-play="${escapeHtm
 function viewHeading(_context, title, subtitle = '') { return `<div class="view-heading"><div><h1 class="view-title">${title}</h1>${subtitle ? `<p class="view-subtitle">${subtitle}</p>` : ''}</div></div>`; }
 
 function homeView() {
-  const continueListening = dedupe(state.history).slice(0, 5);
-  const madeForYou = dedupe([...state.recommendations, ...state.similarSongs, ...state.songs]).filter((song) => !state.currentSong || trackKey(song) !== trackKey(state.currentSong)).slice(0, 10);
+  const { continueListening, tracks, hasLocalSongs, hasRecommendations } = homeSnapshot.getSnapshot();
   return `<section class="view home-view"><h1 class="home-greeting">${SESSION_GREETING}</h1>
     ${continueListening.length ? `<section class="content-section"><div class="section-heading"><h2>Continue listening</h2><button data-route="history">See history</button></div><div class="art-strip">${continueListening.map(artCard).join('')}</div></section>` :
-      `<div class="start-actions"><button data-route="search">${icon('search')} Search music</button><button data-route="library">${icon('library')} ${state.songs.length ? 'Open library' : 'Add local music'}</button></div>`}
-    ${madeForYou.length ? `<section class="content-section"><div class="section-heading"><h2>${state.recommendations.length ? 'Made for you' : 'From your library'}</h2><button data-route="search">Explore</button></div>${rowList(madeForYou)}</section>` : ''}
+      `<div class="start-actions"><button data-route="search">${icon('search')} Search music</button><button data-route="library">${icon('library')} ${hasLocalSongs ? 'Open library' : 'Add local music'}</button></div>`}
+    ${tracks.length ? `<section class="content-section"><div class="section-heading"><h2>${hasRecommendations ? 'Made for you' : 'From your library'}</h2><button data-route="search">Explore</button></div>${rowList(tracks)}</section>` : ''}
     </section>`;
 }
 function nowView() {
@@ -191,10 +286,12 @@ function playlistsView() {
 function settingsView() {
   return `<section class="view">${viewHeading('Workspace', 'Settings')}<div class="settings-list"><p class="settings-group-title">Appearance</p><label class="setting-row"><span><strong>Theme</strong><small>Dynamic accents derived from the current artwork.</small></span><select class="setting-select" id="themeSelect"><option value="dark" ${state.theme === 'dark' ? 'selected' : ''}>Dynamic dark</option><option value="oled" ${state.theme === 'oled' ? 'selected' : ''}>OLED black</option><option value="light" ${state.theme === 'light' ? 'selected' : ''}>Dynamic light</option></select></label><p class="settings-group-title">Playback</p><label class="setting-row"><span><strong>Volume</strong><small>Stored for the next session.</small></span><input id="settingsVolume" type="range" min="0" max="1" step="0.01" value="${state.volume}"></label><label class="setting-row"><span><strong>Repeat current song</strong><small>Keep the current track playing when it ends.</small></span><input id="autoReplaySetting" type="checkbox" ${state.autoReplay ? 'checked' : ''}></label><p class="settings-group-title">Lyrics</p><label class="setting-row"><span><strong>Lyrics synchronization</strong><small>Highlight and follow synchronized lines when available.</small></span><input id="syncLyricsSetting" type="checkbox" ${state.syncLyrics ? 'checked' : ''}></label><p class="settings-group-title">Local music</p><div class="setting-row"><span><strong>Music folder</strong><small>${escapeHtml(state.musicFolder || 'No folder selected')}</small></span><button class="round-action" data-browse-folder>Choose folder</button></div><p class="settings-group-title">Storage and cache</p><div class="setting-row"><span><strong>Cache</strong><small>${escapeHtml(state.cacheInfo || 'Cache information unavailable')}</small></span><button class="round-action" data-clear-cache>Clear cache</button></div><div class="setting-row"><span><strong>History</strong><small>Remove your listening history.</small></span><button class="round-action" data-clear-history>Clear history</button></div><p class="settings-group-title">Application information</p><div class="setting-row settings-about"><span><strong>Seyn</strong><small>Desktop music player · version 1.1.0</small></span></div></div></section>`;
 }
-const reactRouteModes = { settings: 'react', playlists: 'react' };
+const reactRouteModes = { settings: 'react', playlists: 'react', library: 'react', history: 'react', likes: 'react', search: 'react', home: 'react', now: 'react' };
 let mountedReactRoute;
 let unmountReactView;
+let disconnectLegacyNow;
 function setReactRouteMode(route, mode) {
+  if (!Object.hasOwn(reactRouteModes, route)) return;
   reactRouteModes[route] = mode === 'legacy' ? 'legacy' : 'react';
   if (state.currentView === route) renderView();
 }
@@ -202,12 +299,19 @@ function setSettingsView(mode) { setReactRouteMode('settings', mode); }
 function setPlaylistsView(mode) { setReactRouteMode('playlists', mode); }
 
 function renderView() {
+  disconnectLegacyNow?.();
+  disconnectLegacyNow = null;
   const route = state.currentView;
   document.querySelectorAll('.nav-item[data-route]').forEach((button) => button.classList.toggle('active', button.dataset.route === (state.currentView === 'now' ? state.previousView : state.currentView)));
   document.body.classList.toggle('expanded-player', state.currentView === 'now');
   const bundle = window.SeynReactViews;
-  const mount = reactRouteModes[route] === 'react' &&
-    (route === 'settings' ? bundle?.mountSettings : bundle?.mountPlaylists);
+  const mount = reactRouteModes[route] === 'react' && (
+    route === 'settings' ? bundle?.mountSettings :
+      route === 'playlists' ? bundle?.mountPlaylists :
+      route === 'search' ? bundle?.mountSearch :
+      route === 'home' ? bundle?.mountHome :
+      route === 'now' ? bundle?.mountNowPlaying : bundle?.mountTrackCollection
+  );
   if (unmountReactView && (!mount || mountedReactRoute !== route)) {
     unmountReactView();
     unmountReactView = null;
@@ -218,9 +322,30 @@ function renderView() {
       els.root.replaceChildren();
       els.root.hidden = true;
       els.reactView.hidden = false;
-      const props = route === 'settings'
-        ? { ...settingsSnapshot, actions: settingsActions }
-        : { ...playlistSnapshot, actions: playlistViewActions, icons, trackKey, artUrl, formatTime, fallbackArt: FALLBACK_ART };
+      const presentation = { icons, trackKey, artUrl, formatTime, fallbackArt: FALLBACK_ART };
+      let props;
+      if (route === 'settings') props = { ...settingsSnapshot, actions: settingsActions };
+      else if (route === 'playlists') props = { ...playlistSnapshot, ...presentation, actions: playlistViewActions };
+      else if (route === 'search') props = {
+        ...searchSnapshot, ...presentation,
+        actions: { ...trackViewActions, play: playSearchTrack, selectCategory: setSearchCategory, retry: search },
+      };
+      else if (route === 'home') props = {
+        ...homeSnapshot, ...presentation, greeting: SESSION_GREETING,
+        actions: { ...trackViewActions, play: playHomeTrack, navigate },
+      };
+      else if (route === 'now') props = {
+        ...playerProps, track: expandedTrackSnapshot, promoteArtwork,
+        collapse: () => navigate('collapse-now'), like: trackViewActions.like, add: trackViewActions.add,
+      };
+      else props = {
+        ...collectionSnapshots[route], ...presentation, route,
+        actions: {
+          ...trackViewActions,
+          play: (key) => playSavedTrack(route, key),
+          browseFolder: settingsActions.browseFolder,
+        },
+      };
       const onFailure = (error) => {
         console.warn(`[${route}] React view failed, using the legacy view`, error);
         setReactRouteMode(route, 'legacy');
@@ -242,25 +367,34 @@ function renderView() {
   els.root.querySelectorAll('.track-row').forEach(row => row.onclick = event => {
     if (!event.target.closest('button')) row.querySelector('[data-play]').click();
   });
-  promoteExpandedArtwork();
+  if (route === 'now') {
+    const image = els.root.querySelector('.hero-art');
+    const detachArtwork = image && promoteArtwork(image, image.dataset.highres);
+    const detachProgress = bindLegacyPlayerControls(els.root, true);
+    refreshLegacyControls(els.root, true);
+    disconnectLegacyNow = () => { detachArtwork?.(); detachProgress?.(); };
+  }
 }
-function promoteExpandedArtwork() {
-  const image = document.querySelector('.expanded-player .hero-art[data-highres]');
-  const highResolution = image?.dataset.highres;
-  if (!image || !highResolution || highResolution === image.currentSrc || highResolution === image.src) return;
-  const token = ++artworkToken;
+function promoteArtwork(image, highResolution) {
+  if (!highResolution || highResolution === image.currentSrc || highResolution === image.src) return;
   const preload = new Image();
+  let animation;
   preload.onload = () => {
-    if (token !== artworkToken || state.currentView !== 'now' || !state.currentSong) return;
+    if (!image.isConnected) return;
     image.classList.add('changing');
     image.src = highResolution;
-    requestAnimationFrame(() => image.classList.remove('changing'));
+    animation = requestAnimationFrame(() => image.classList.remove('changing'));
   };
   preload.src = highResolution;
+  return () => {
+    preload.onload = null;
+    if (animation !== undefined) cancelAnimationFrame(animation);
+    image.classList.remove('changing');
+  };
 }
 function renderPanel() {
   document.querySelector('.workspace').inert = compactContext.matches && state.panelOpen;
-  for (const button of [...els.root.querySelectorAll('[data-context]'), ...document.querySelectorAll('#playerLyrics, #playerQueue')]) {
+  for (const button of [...els.root.querySelectorAll('[data-context]'), ...els.legacyPlayer.querySelectorAll('#playerLyrics, #playerQueue')]) {
     const panel = button.dataset.context || (button.id === 'playerLyrics' ? 'lyrics' : 'queue');
     button.setAttribute('aria-expanded', String(state.panelOpen && state.panel === panel));
   }
@@ -269,66 +403,221 @@ function renderPanel() {
   els.panel.classList.toggle('collapsed', !state.panelOpen);
   document.querySelector('.app-shell')?.classList.toggle('panel-collapsed', !state.panelOpen);
   document.querySelectorAll('.panel-tab').forEach((tab) => { const active = tab.dataset.panel === state.panel; tab.classList.toggle('active', active); tab.setAttribute('aria-selected', String(active)); });
-  const song = state.currentSong;
-  if (state.panel === 'lyrics') {
-    const lines = song?.lyricsLines || [];
-    const text = song?.lyrics || '';
-    els.panelContent.innerHTML = !song ? '<div class="empty"><div><strong>No track selected</strong><span>Lyrics will appear here.</span></div></div>' : state.lyricsStatus === 'loading' && !lines.length && !text ? '<p role="status">Loading lyrics…</p>' : state.lyricsStatus === 'error' ? '<p role="alert">Couldn’t load lyrics.</p><button class="retry-button" data-retry-lyrics>Try again</button>' : lines.length ? `<div class="lyrics">${lines.map((line, index) => { const start = Number(line.start); const seekable = Number.isFinite(start); return `<div class="lyric-line ${line.active ? 'active' : ''}${seekable ? ' seekable' : ''}" data-lyric-index="${index}"${seekable ? ` data-lyric-start="${start}" role="button" tabindex="0" aria-label="Seek to ${escapeHtml(line.text)}"` : ''}>${escapeHtml(line.text)}</div>`; }).join('')}</div>` : text ? `<div class="lyrics"><div class="lyric-line active">${escapeHtml(text).replace(/\n/g, '<br>')}</div></div>` : '<div class="empty"><div><strong>Lyrics unavailable</strong><span>No lyrics were returned for this track.</span></div></div>';
-    els.panelContent.querySelector('[data-retry-lyrics]')?.addEventListener('click', () => fetchLyrics(song));
-    els.panelContent.querySelectorAll('[data-lyric-start]').forEach((line) => {
-      const seek = () => playback.seek(Number(line.dataset.lyricStart));
+  renderPanelContent();
+}
+const reactPanelModes = { lyrics: 'react', queue: 'react' };
+let mountedReactPanel;
+let unmountReactPanel;
+function setReactPanelMode(panel, mode) {
+  if (!Object.hasOwn(reactPanelModes, panel)) return;
+  reactPanelModes[panel] = mode === 'legacy' ? 'legacy' : 'react';
+  if (state.panel === panel && state.panelOpen) renderPanelContent();
+}
+function renderPanelContent() {
+  const panel = state.panelOpen ? state.panel : null;
+  const bundle = window.SeynReactViews;
+  const mount = reactPanelModes[panel] === 'react' &&
+    (panel === 'lyrics' ? bundle?.mountLyrics : bundle?.mountQueue);
+  if (unmountReactPanel && (!mount || mountedReactPanel !== panel)) {
+    unmountReactPanel();
+    unmountReactPanel = null;
+    mountedReactPanel = null;
+  }
+  els.legacyPanel.hidden = !panel || Boolean(mount);
+  els.reactPanel.hidden = !mount;
+  if (!panel) {
+    els.legacyPanel.replaceChildren();
+    return;
+  }
+  if (!mount) {
+    renderLegacyPanel(panel);
+    return;
+  }
+  if (unmountReactPanel) return;
+  els.legacyPanel.replaceChildren();
+  const props = panel === 'lyrics'
+    ? { ...lyricsSnapshot, cursor: lyricCursor, actions: lyricsPanelActions, scrollToLine: scrollLyricLine }
+    : { ...queueSnapshot, icons, artUrl, fallbackArt: FALLBACK_ART, durationSeconds, formatTime, actions: queuePanelActions };
+  const onFailure = (error) => {
+    console.warn(`[${panel}] React panel failed, using the legacy panel`, error);
+    setReactPanelMode(panel, 'legacy');
+  };
+  try {
+    unmountReactPanel = mount(els.reactPanel, { ...props, onFailure });
+    mountedReactPanel = panel;
+  } catch (error) {
+    onFailure(error);
+  }
+}
+function renderLegacyPanel(panel) {
+  if (panel === 'lyrics') {
+    const { track, lines, text, status, sync } = lyricsSnapshot.getSnapshot();
+    els.legacyPanel.innerHTML = track === null ? '<div class="empty"><div><strong>No track selected</strong><span>Lyrics will appear here.</span></div></div>' : status === 'loading' && !lines.length && !text ? '<p role="status">Loading lyrics…</p>' : status === 'error' ? '<p role="alert">Couldn’t load lyrics.</p><button class="retry-button" data-retry-lyrics>Try again</button>' : lines.length ? `<div class="lyrics">${lines.map((line, index) => { const start = Number(line.start); const seekable = Number.isFinite(start); return `<div class="lyric-line ${(sync ? index === state.activeLyricIndex : line.active) ? 'active' : ''}${seekable ? ' seekable' : ''}" data-lyric-index="${index}"${seekable ? ` data-lyric-start="${start}" role="button" tabindex="0" aria-label="Seek to ${escapeHtml(line.text)}"` : ''}>${escapeHtml(line.text)}</div>`; }).join('')}</div>` : text ? `<div class="lyrics"><div class="lyric-line active">${escapeHtml(text).replace(/\n/g, '<br>')}</div></div>` : '<div class="empty"><div><strong>Lyrics unavailable</strong><span>No lyrics were returned for this track.</span></div></div>';
+    els.legacyPanel.querySelector('[data-retry-lyrics]')?.addEventListener('click', lyricsPanelActions.retry);
+    els.legacyPanel.querySelectorAll('[data-lyric-start]').forEach((line) => {
+      const seek = () => lyricsPanelActions.seek(Number(line.dataset.lyricStart));
       line.addEventListener('click', seek);
       line.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); seek(); } });
     });
+    if (sync && state.activeLyricIndex >= 0) scrollLyricLine(legacyLyricLine(state.activeLyricIndex));
   } else {
-    // The queue model owns play order, including shuffle.
-    const current = state.queue.current();
-    const upcoming = state.queue.upcoming();
+    const { current, upcoming, label } = queueSnapshot.getSnapshot();
     const queueRow = (item, isCurrent = false) => `<div class="queue-row ${isCurrent ? 'current' : ''}" draggable="${isCurrent ? 'false' : 'true'}" data-queue-entry="${escapeHtml(item.entryId)}"><img src="${escapeHtml(artUrl(item.track, { compact: true }))}" alt=""><span class="queue-copy"><strong>${escapeHtml(item.track.title || 'Untitled')}</strong><small>${escapeHtml(item.track.artist || 'Unknown artist')}</small></span><span class="queue-duration">${durationSeconds(item.track) ? formatTime(durationSeconds(item.track)) : '—'}</span><button class="queue-remove" data-play-queue="${escapeHtml(item.entryId)}" aria-label="Play ${escapeHtml(item.track.title || 'track')}">${icon('next')}</button><button class="queue-remove" data-remove-queue="${escapeHtml(item.entryId)}" ${isCurrent ? 'disabled' : ''} aria-label="Remove ${escapeHtml(item.track.title || 'track')}">${icon('close')}</button></div>`;
-    els.panelContent.innerHTML = `<div class="queue">${current ? `<div class="queue-section-label">${state.playbackStatus === 'error' ? 'Unavailable' : state.playing ? 'Playing now' : 'Current track'}</div>${queueRow(current, true)}` : ''}<div class="queue-heading"><span>Up next · ${upcoming.length}</span><span><button data-add-queue>+ Add</button> <button data-clear-queue>Clear</button></span></div>${upcoming.length ? upcoming.map((item) => queueRow(item)).join('') : '<div class="queue-empty"><strong>Nothing queued</strong><span>Add tracks from search or your library.</span></div>'}</div>`;
+    els.legacyPanel.innerHTML = `<div class="queue">${current ? `<div class="queue-section-label">${label}</div>${queueRow(current, true)}` : ''}<div class="queue-heading"><span>Up next · ${upcoming.length}</span><span><button data-add-queue>+ Add</button> <button data-clear-queue>Clear</button></span></div>${upcoming.length ? upcoming.map((item) => queueRow(item)).join('') : '<div class="queue-empty"><strong>Nothing queued</strong><span>Add tracks from search or your library.</span></div>'}</div>`;
     bindQueue();
   }
 }
-function renderPlayer() {
-  const song = state.currentSong; const max = state.duration || durationSeconds(song);
-  const source = song ? artUrl(song, { compact: true }) : FALLBACK_ART;
-  if (els.miniArt.dataset.source !== source) {
-    els.miniArt.dataset.source = source;
-    els.miniArt.src = source;
+const progressListeners = new Set();
+function connectProgress(range, elapsed, duration) {
+  function update(position, max) {
+    const upperBound = String(Math.max(1, max));
+    if (range.max !== upperBound) range.max = upperBound;
+    range.value = position;
+    setRange(range, position, max);
+    const elapsedText = formatTime(position);
+    const durationText = formatTime(max);
+    if (elapsed.textContent !== elapsedText) elapsed.textContent = elapsedText;
+    if (duration.textContent !== durationText) duration.textContent = durationText;
   }
-  els.miniArt.alt = song?.title || ''; els.miniTitle.textContent = song?.title || 'Nothing playing'; els.miniArtist.textContent = state.playbackError || (state.playbackStatus === 'preparing' ? 'Preparing playback…' : song?.artist || 'Select a song');
-  els.play.innerHTML = icon(state.playing ? 'pause' : 'play'); els.play.setAttribute('aria-label', state.playing ? 'Pause' : 'Play'); els.elapsed.textContent = formatTime(state.position); els.duration.textContent = formatTime(max); els.seek.max = Math.max(1, max); els.seek.value = state.position; setRange(els.seek, state.position, max);
-  els.volume.value = state.muted ? 0 : state.volume; setRange(els.volume, state.muted ? 0 : state.volume, 1); els.mute.innerHTML = icon(state.muted ? 'mute' : 'volume'); els.mute.setAttribute('aria-label', state.muted ? 'Unmute' : 'Mute'); els.likeCount.textContent = state.liked.length;
-  for (const action of ['shuffle', 'repeat']) {
-    const active = action === 'shuffle' ? state.queue.shuffle : state.queue.repeat !== 'off';
-    const selector = '[data-action="' + action + '"]';
-    for (const button of [...els.root.querySelectorAll(selector), ...document.querySelectorAll('.player-bar ' + selector)]) {
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-pressed', String(active));
-      if (action === 'repeat') button.ariaLabel = 'Repeat ' + state.queue.repeat;
-    }
-  }
-  const heroSeek = els.root.querySelector('#heroSeek'); if (heroSeek) {
-    heroSeek.max = Math.max(1, max);
-    const labels = els.root.querySelectorAll('.progress-labels span');
-    labels[0].textContent = formatTime(state.position);
-    labels[1].textContent = formatTime(max);
-    const toggle = els.root.querySelector('[data-action="toggle"]');
-    if (toggle.ariaLabel !== els.play.ariaLabel) {
-      toggle.ariaLabel = els.play.ariaLabel;
-      toggle.innerHTML = els.play.innerHTML;
-    }
-    const mute = els.root.querySelector('[data-action="mute"]');
-    if (mute.ariaLabel !== els.mute.ariaLabel) {
-      mute.ariaLabel = els.mute.ariaLabel;
-      mute.innerHTML = els.mute.innerHTML;
-    }
-    heroSeek.value = state.position; setRange(heroSeek, state.position, max); }
-  const expandedVolume = els.root.querySelector('#expandedVolume'); if (expandedVolume) { expandedVolume.value = state.muted ? 0 : state.volume; setRange(expandedVolume, state.muted ? 0 : state.volume, 1); }
+  update(state.position, state.duration || durationSeconds(state.currentSong));
+  progressListeners.add(update);
+  return () => progressListeners.delete(update);
 }
-function render() { renderView(); renderPanel(); renderPlayer(); }
+function updatePlaybackProgress() {
+  const duration = state.duration || durationSeconds(state.currentSong);
+  progressListeners.forEach((update) => update(state.position, duration));
+}
+
+const playerActions = {
+  toggle: () => playback.toggle(), previous: previousTrack, next: () => nextTrack(), shuffle: toggleShuffle,
+  repeat: settingsActions.cycleRepeat, mute: toggleMute, panel: togglePanel,
+  seek(seconds) {
+    playback.seek(seconds);
+    state.position = els.player.currentTime || 0;
+    updatePlaybackProgress();
+    updateLyricCursor();
+  },
+  volume(value, expanded) {
+    if (expanded) playback.volume(value);
+    else settingsActions.setVolume(value);
+  },
+};
+const playerProps = { controls: playerControlsSnapshot, connectProgress, icons, fallbackArt: FALLBACK_ART, actions: playerActions };
+
+let compactPlayerMode = 'react';
+let unmountCompactPlayer;
+let disconnectLegacyPlayer;
+function setCompactPlayerMode(mode) {
+  compactPlayerMode = mode === 'legacy' ? 'legacy' : 'react';
+  renderCompactPlayer();
+}
+function renderCompactPlayer() {
+  const mount = compactPlayerMode === 'react' && window.SeynReactViews?.mountCompactPlayer;
+  if (mount && unmountCompactPlayer) return;
+  if (unmountCompactPlayer) {
+    unmountCompactPlayer();
+    unmountCompactPlayer = null;
+  }
+  els.legacyPlayer.hidden = Boolean(mount);
+  els.reactPlayer.hidden = !mount;
+  if (mount) {
+    disconnectLegacyPlayer?.();
+    disconnectLegacyPlayer = null;
+    els.legacyPlayer.replaceChildren();
+    const onFailure = (error) => {
+      console.warn('[compact player] React failed, using the legacy player', error);
+      setCompactPlayerMode('legacy');
+    };
+    try {
+      unmountCompactPlayer = mount(els.reactPlayer, {
+        ...playerProps, track: compactTrackSnapshot, expand: () => navigate('now'), onFailure,
+      });
+    } catch (error) {
+      onFailure(error);
+    }
+  } else {
+    if (!disconnectLegacyPlayer) {
+      els.legacyPlayer.replaceChildren(document.getElementById('legacyPlayerTemplate').content.cloneNode(true));
+      els.legacyPlayer.querySelectorAll('[data-icon]').forEach((node) => { node.innerHTML = icon(node.dataset.icon); });
+      els.legacyPlayer.querySelector('#miniPlayer').addEventListener('click', () => navigate('now'));
+      disconnectLegacyPlayer = bindLegacyPlayerControls(els.legacyPlayer, false);
+    }
+    refreshLegacyControls(els.legacyPlayer, false);
+  }
+}
+function bindLegacyPlayerControls(host, expanded) {
+  const seek = host.querySelector(expanded ? '#heroSeek' : '#seek');
+  if (!seek) return;
+  const [elapsed, duration] = host.querySelectorAll(expanded ? '.progress-labels span' : '#elapsed, #duration');
+  seek.addEventListener('input', () => playerActions.seek(seek.valueAsNumber));
+  host.querySelector(expanded ? '#expandedVolume' : '#volume').addEventListener('input', (event) => {
+    playerActions.volume(event.target.value, expanded);
+  });
+  for (const name of ['toggle', 'previous', 'next', 'shuffle', 'repeat', 'mute']) {
+    const button = host.querySelector(name === 'mute' && !expanded ? '#muteButton' : `[data-action="${name}"]`);
+    button.addEventListener('click', playerActions[name]);
+  }
+  for (const panel of ['lyrics', 'queue']) {
+    const button = host.querySelector(expanded ? `[data-context="${panel}"]` : panel === 'lyrics' ? '#playerLyrics' : '#playerQueue');
+    button.addEventListener('click', () => playerActions.panel(panel, button));
+  }
+  return connectProgress(seek, elapsed, duration);
+}
+function refreshLegacyControls(host, expanded) {
+  const play = host.querySelector('[data-action="toggle"]');
+  if (!play) return;
+  if (!expanded) {
+    const track = compactTrackSnapshot.getSnapshot();
+    const image = host.querySelector('#miniArt');
+    if (image.dataset.source !== track.artwork) {
+      image.dataset.source = track.artwork;
+      image.src = track.artwork;
+    }
+    image.alt = track.artworkAlt;
+    host.querySelector('#miniTitle').textContent = track.title;
+    host.querySelector('#miniArtist').textContent = track.subtitle;
+  }
+  const controls = playerControlsSnapshot.getSnapshot();
+  const playLabel = controls.playing ? 'Pause' : 'Play';
+  if (play.ariaLabel !== playLabel) {
+    play.ariaLabel = playLabel;
+    play.innerHTML = icon(controls.playing ? 'pause' : 'play');
+  }
+  const mute = host.querySelector(expanded ? '[data-action="mute"]' : '#muteButton');
+  const muteLabel = controls.muted ? 'Unmute' : 'Mute';
+  if (mute.ariaLabel !== muteLabel) {
+    mute.ariaLabel = muteLabel;
+    mute.innerHTML = icon(controls.muted ? 'mute' : 'volume');
+  }
+  const volume = host.querySelector(expanded ? '#expandedVolume' : '#volume');
+  const value = controls.muted ? 0 : controls.volume;
+  volume.value = value;
+  setRange(volume, value, 1);
+  const shuffle = host.querySelector('[data-action="shuffle"]');
+  shuffle.classList.toggle('active', controls.shuffle);
+  shuffle.setAttribute('aria-pressed', String(controls.shuffle));
+  const repeat = host.querySelector('[data-action="repeat"]');
+  repeat.classList.toggle('active', controls.repeat !== 'off');
+  repeat.setAttribute('aria-pressed', String(controls.repeat !== 'off'));
+  repeat.title = repeat.ariaLabel = 'Repeat ' + controls.repeat;
+  repeat.innerHTML = icon(controls.repeat === 'one' ? 'repeatOne' : 'repeat');
+  for (const panel of ['lyrics', 'queue']) {
+    const button = host.querySelector(expanded ? `[data-context="${panel}"]` : panel === 'lyrics' ? '#playerLyrics' : '#playerQueue');
+    button.setAttribute('aria-expanded', String(controls.openPanel === panel));
+  }
+}
+function renderPlayer() {
+  if (disconnectLegacyPlayer) refreshLegacyControls(els.legacyPlayer, false);
+  if (disconnectLegacyNow) refreshLegacyControls(els.root, true);
+  els.likeCount.textContent = state.liked.length;
+}
+function render() { renderView(); renderPanel(); renderCompactPlayer(); renderPlayer(); }
 
 function findSong(key) { return [state.currentSong, ...state.songs, ...state.videos, ...state.searchResults, ...state.likedSongs, ...state.history, ...state.recommendations, ...state.similarSongs, ...state.playlists.flatMap((p) => p.songs || [])].filter(Boolean).find((song) => trackKey(song) === key); }
+const trackViewActions = {
+  like: (key) => toggleLike(findSong(key)),
+  add: (key) => addToPlaylist(findSong(key)),
+};
 function toggleLike(song) { if (!song) return; const key = trackKey(song); const liked = state.liked.includes(key); commit((s) => { s.liked = liked ? s.liked.filter((id) => id !== key) : [...s.liked, key]; s.likedSongs = liked ? s.likedSongs.filter((item) => trackKey(item) !== key) : [...s.likedSongs.filter((item) => trackKey(item) !== key), { ...song }]; }, true); saveSettings({ liked: state.liked, likedSongs: state.likedSongs }); }
 function playlistRowActions(i, size, title) {
   const name = escapeHtml(title || 'track');
@@ -375,7 +664,7 @@ function editPlaylistTracks(index, offset) {
 }
 function playPlaylistTrack(index) {
   const songs = selectedPlaylist()?.songs;
-  if (songs?.[index]) playSong({ ...songs[index] }, songs);
+  if (songs?.[index]) playSong(songs[index], songs);
 }
 
 function bindPlaylistDrag() {
@@ -467,12 +756,23 @@ function deletePlaylist() {
 }
 function upgradeSavedArtwork(song) {
   if (!song) return;
-  const merge = (item) => trackKey(item) === trackKey(song) ? { ...item, ...song, id: item.id || trackKey(song) } : item;
-  const history = state.history.map(merge);
-  const likedSongs = state.likedSongs.map(merge);
+  const key = trackKey(song);
+  function update(items) {
+    let changed = false;
+    const updated = items.map((item) => {
+      if (trackKey(item) !== key) return item;
+      const merged = { ...item, ...song, id: item.id || key };
+      if (JSON.stringify(merged) === JSON.stringify(item)) return item;
+      changed = true;
+      return merged;
+    });
+    return changed ? updated : items;
+  }
+  const history = update(state.history);
+  const likedSongs = update(state.likedSongs);
   playlists.updateArtwork(song);
-  if (JSON.stringify(history) === JSON.stringify(state.history) && JSON.stringify(likedSongs) === JSON.stringify(state.likedSongs)) return;
-  state.history = history; state.likedSongs = likedSongs;
+  if (history === state.history && likedSongs === state.likedSongs) return;
+  publishState({ history, likedSongs });
   saveSettings({ history, likedSongs });
 }
 let recordedRequest;
@@ -483,8 +783,9 @@ function trackReady(song, id) {
     upgradeSavedArtwork(song);
     state.playCounts[key] = (state.playCounts[key] || 0) + 1;
     const previous = state.history.find(item => trackKey(item) === key);
-    state.history = [{ ...previous, ...song, id: key }, ...state.history.filter(item => trackKey(item) !== key)];
-    saveSettings({ history: state.history, playCounts: state.playCounts });
+    const history = [{ ...previous, ...song, id: key }, ...state.history.filter(item => trackKey(item) !== key)];
+    publishState({ history });
+    saveSettings({ history, playCounts: state.playCounts });
   }
   render();
   updateTheme(artworkSources(song).high);
@@ -494,20 +795,86 @@ function trackReady(song, id) {
 async function fetchLyrics(song) {
   if (!song?.videoId || song.source !== 'youtube-music') return;
   const token = ++state.lyricsToken;
-  state.lyricsStatus = 'loading'; renderPanel();
-  try { const result = await metadata.lyrics(song.videoId, song.source); if (token !== state.lyricsToken || state.currentSong !== song) return; const value = typeof result.value === 'string' ? { lyrics: result.value, lines: [] } : (result.value || {}); state.lyricsStatus = 'ready'; song.lyrics = String(value.lyrics || ''); song.lyricsLines = Array.isArray(value.lines) ? value.lines : []; state.activeLyricIndex = -1; renderPanel(); } catch { if (token === state.lyricsToken && state.currentSong === song) { state.lyricsStatus = 'error'; song.lyrics = ''; song.lyricsLines = []; state.activeLyricIndex = -1; renderPanel(); } }
+  publishState({ lyricsStatus: 'loading' });
+  refreshLegacyLyrics();
+  try {
+    const result = await metadata.lyrics(song.videoId, song.source);
+    if (token !== state.lyricsToken || state.currentSong !== song) return;
+    const value = typeof result.value === 'string' ? { lyrics: result.value, lines: [] } : (result.value || {});
+    song.lyrics = String(value.lyrics || '');
+    song.lyricsLines = Array.isArray(value.lines) ? value.lines : [];
+    updateLyricCursor();
+    publishState({ lyricsStatus: 'ready' });
+    refreshLegacyLyrics();
+  } catch {
+    if (token !== state.lyricsToken || state.currentSong !== song) return;
+    song.lyrics = '';
+    song.lyricsLines = emptyLyricLines;
+    setLyricCursor(-1);
+    publishState({ lyricsStatus: 'error' });
+    refreshLegacyLyrics();
+  }
+}
+const lyricsPanelActions = {
+  retry: () => fetchLyrics(state.currentSong),
+  seek: (seconds) => playback.seek(seconds),
+};
+function refreshLegacyLyrics() {
+  if (state.panelOpen && state.panel === 'lyrics' && !unmountReactPanel) renderLegacyPanel('lyrics');
+}
+function legacyLyricLine(index) {
+  return els.legacyPanel.querySelector(`[data-lyric-index="${index}"]`);
+}
+function scrollLyricLine(line) {
+  line?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' });
+}
+function setLyricCursor(index) {
+  const previous = state.activeLyricIndex;
+  if (previous === index) return;
+  state.activeLyricIndex = index;
+  lyricCursorListeners.forEach((listener) => listener());
+  if (state.syncLyrics && state.panelOpen && state.panel === 'lyrics' && !unmountReactPanel) {
+    legacyLyricLine(previous)?.classList.remove('active');
+    const active = legacyLyricLine(index);
+    active?.classList.add('active');
+    scrollLyricLine(active);
+  }
+}
+function updateLyricCursor() {
+  const lines = state.currentSong?.lyricsLines || emptyLyricLines;
+  setLyricCursor(lines.findLastIndex((line) => Number(line.start) <= state.position));
 }
 async function refreshRecommendations() {
   if (state.recommendations.length || state.recommendationToken) return;
   const token = ++state.recommendationToken;
   const queries = state.history.length ? [`${state.history[0].artist || state.history[0].title} similar songs`] : ['indie music discoveries', 'popular songs'];
-  try { const batches = await Promise.all(queries.map((query) => metadata.search(query, 'youtube-music', 'recommendations'))); if (token !== state.recommendationToken) return; state.recommendations = dedupe(batches.flatMap((result) => result.value || [])).slice(0, 18); render(); } catch { if (token === state.recommendationToken) { state.recommendations = []; render(); } }
+  try { const batches = await Promise.all(queries.map((query) => metadata.search(query, 'youtube-music', 'recommendations'))); if (token !== state.recommendationToken) return; publishState({ recommendations: dedupe(batches.flatMap((result) => result.value || [])).slice(0, 18) }); render(); } catch { if (token === state.recommendationToken) { publishState({ recommendations: [] }); render(); } }
 }
 async function search() {
   const query = state.query.trim(); if (!query) return;
-  metadata.cancelKind('search'); state.searchStatus = 'loading'; state.searchResults = []; render();
-  const source = state.searchCategory === 'videos' ? 'youtube' : 'youtube-music'; const token = requestId('search'); state.activeSearchToken = token;
-  try { const result = await metadata.search(query, source, 'search'); if (state.activeSearchToken !== token) return; state.searchResults = result.value || []; state.searchStatus = 'ready'; } catch { if (state.activeSearchToken === token) state.searchStatus = 'error'; } render();
+  const source = state.searchCategory === 'videos' ? 'youtube' : 'youtube-music';
+  const token = requestId('search');
+  metadata.cancelKind('search');
+  publishState({ activeSearchToken: token, searchStatus: 'loading', searchResults: [] });
+  render();
+  try {
+    const result = await metadata.search(query, source, 'search');
+    if (state.activeSearchToken !== token) return;
+    publishState({ searchResults: result.value || [], searchStatus: 'ready' });
+  } catch {
+    if (state.activeSearchToken !== token) return;
+    publishState({ searchStatus: 'error' });
+  }
+  render();
+}
+function setSearchCategory(category) {
+  publishState({ searchCategory: category });
+  if (state.query.trim()) search();
+  else render();
+}
+function resetSearch(query) {
+  publishState({ activeSearchToken: null, searchResults: [], searchStatus: 'idle', query });
+  els.clearSearch.hidden = !query;
 }
 function playEntry(entry) {
   if (!entry?.track) return;
@@ -518,9 +885,10 @@ function startPlayback(song, playbackList = null) {
   metadata.cancelKind('lyrics');
   state.lyricsToken++;
   state.lyricsStatus = 'idle';
-  state.activeLyricIndex = -1;
+  setLyricCursor(-1);
   void api.setCurrentVideoId(song.videoId || '');
-  playback.play(song, { playbackList });
+  // Lyrics are attached to the active playback object. Collection rows keep their published track references.
+  playback.play({ ...song }, { playbackList });
   render();
 }
 function playSong(song, list = null) {
@@ -528,34 +896,61 @@ function playSong(song, list = null) {
   if (!list?.length) state.queue.setCurrent(song);
   startPlayback(song, list);
 }
-function collectionFor(button) {
-  const collections = { library: state.songs, likes: state.likedSongs, history: state.history,
-    search: state.searchResults };
-  if (state.currentView === 'home') return [...button.closest('.content-section').querySelectorAll('[data-play]')]
-    .map(node => findSong(node.dataset.play)).filter(Boolean);
-  return collections[state.currentView];
+function playSavedTrack(route, key) {
+  playSong(findSong(key), state[collectionFields[route]]);
 }
-function nextTrack() { const next = state.queue.next(); if (next) playEntry(next); else { els.player.pause(); publishState({ playing: false, playbackStatus: 'ended' }); renderPlayer(); } }
+function playSearchTrack(key) {
+  playSong(findSong(key), state.searchResults);
+}
+function playHomeTrack(key, keys) {
+  playSong(findSong(key), keys.map(findSong).filter(Boolean));
+}
+function nextTrack(options) {
+  const next = state.queue.next(options);
+  if (next) playEntry(next);
+  else {
+    els.player.pause();
+    publishState({ playing: false, playbackStatus: 'ended' });
+    refreshLegacyQueueLabel();
+    renderPlayer();
+  }
+}
 function previousTrack() { const previous = state.queue.previous(); if (previous) playEntry(previous); }
 function updateTheme(source = artworkSources(state.currentSong || {}).high) { if (!themeController) return; themeController.cancel(); themeController.applyArtwork(source || FALLBACK_ART, state.theme).then((result) => { if (!result?.stale) { state.palette = result.palette; } }).catch(() => {}); }
+let previousScrollTop = 0;
 function navigate(route) {
+  let { previousView, panelOpen } = state;
   if (route === 'now' && state.currentView !== 'now') {
-    state.previousView = state.currentView;
-    state.panelOpen = Boolean(state.currentSong) && !compactContext.matches;
+    previousScrollTop = els.viewRoot.scrollTop;
+    els.viewRoot.scrollTop = 0;
+    previousView = state.currentView;
+    panelOpen = Boolean(state.currentSong) && !compactContext.matches;
   } else if (compactContext.matches) {
-    state.panelOpen = false;
+    panelOpen = false;
   }
-  state.currentView = route === 'collapse-now' ? state.previousView : route;
+  publishState({ previousView, panelOpen, currentView: route === 'collapse-now' ? previousView : route });
   render();
+  if (route === 'collapse-now') {
+    const restore = () => { els.viewRoot.scrollTop = previousScrollTop; };
+    // React mounts asynchronously. Wait for the previous view to have scrollable content.
+    if (els.reactView.hidden || els.reactView.firstElementChild) restore();
+    else {
+      const observer = new MutationObserver(() => {
+        observer.disconnect();
+        if (state.currentView === previousView) restore();
+      });
+      observer.observe(els.reactView, { childList: true });
+    }
+  }
   if (route === 'search') els.search.focus();
 }
-function setPanel(panel) { state.panel = panel; state.panelOpen = true; renderPanel(); }
+function setPanel(panel) { publishState({ panel, panelOpen: true }); renderPanel(); }
 let contextTrigger;
 function closePanel() {
-  state.panelOpen = false;
+  publishState({ panelOpen: false });
   renderPanel();
   const fallback = state.currentView === 'now'
-    ? els.root.querySelector('[data-context="' + state.panel + '"]')
+    ? document.querySelector('.now-panel-actions [data-context="' + state.panel + '"]')
     : document.getElementById(state.panel === 'lyrics' ? 'playerLyrics' : 'playerQueue');
   (contextTrigger?.isConnected && contextTrigger.offsetWidth ? contextTrigger : fallback)?.focus();
 }
@@ -568,60 +963,102 @@ function togglePanel(panel, trigger) {
   }
 }
 
+function publishQueueChange() {
+  // The model mutates in place. Notify subscribers after a completed queue action.
+  publishState({});
+  if (state.panelOpen && state.panel === 'queue' && !unmountReactPanel) renderLegacyPanel('queue');
+}
+function refreshLegacyQueueLabel() {
+  if (!state.panelOpen || state.panel !== 'queue' || unmountReactPanel) return;
+  const label = els.legacyPanel.querySelector('.queue-section-label');
+  if (label) label.textContent = queueSnapshot.getSnapshot().label;
+}
+function moveQueueEntry(fromId, toId) {
+  const from = state.queue.items.findIndex((item) => item.entryId === fromId);
+  const to = state.queue.items.findIndex((item) => item.entryId === toId);
+  if (!state.queue.move(from, to)) return false;
+  publishQueueChange();
+  return true;
+}
+const queuePanelActions = {
+  add: openQueuePicker,
+  clear() { state.queue.clearUpcoming(); publishQueueChange(); },
+  play: (id) => playEntry(state.queue.items.find((item) => item.entryId === id)),
+  remove(id) { if (state.queue.remove(id)) publishQueueChange(); },
+  move: moveQueueEntry,
+  moveRelative(id, offset) {
+    const pending = state.queue.upcoming();
+    const index = pending.findIndex((entry) => entry.entryId === id);
+    const target = pending[index + offset];
+    return index >= 0 && Boolean(target) && moveQueueEntry(id, target.entryId);
+  },
+};
 function bindQueue() {
-  for (const button of els.panelContent.querySelectorAll('[draggable="true"] [data-play-queue]')) {
+  for (const button of els.legacyPanel.querySelectorAll('[draggable="true"] [data-play-queue]')) {
     button.title = 'Play · Alt + Up or Down to reorder';
     button.setAttribute('aria-keyshortcuts','Alt+ArrowUp Alt+ArrowDown');
     button.onkeydown = event => {
       if (!event.altKey || !['ArrowUp','ArrowDown'].includes(event.key)) return;
       event.preventDefault();
-      const pending = state.queue.upcoming();
-      const index = pending.findIndex(entry => entry.entryId === button.dataset.playQueue);
-      const target = pending[index + (event.key === 'ArrowUp' ? -1 : 1)];
-      if (target && state.queue.move(state.queue.items.indexOf(pending[index]), state.queue.items.indexOf(target))) {
-        renderPanel();
-        els.panelContent.querySelector('[data-play-queue="' + button.dataset.playQueue + '"]').focus();
+      const id = button.dataset.playQueue;
+      if (queuePanelActions.moveRelative(id, event.key === 'ArrowUp' ? -1 : 1)) {
+        els.legacyPanel.querySelector('[data-play-queue="' + id + '"]')?.focus();
       }
     };
   }
-  els.panelContent.querySelectorAll('[data-play-queue]').forEach((button) => button.addEventListener('click', () => playEntry(state.queue.items.find((item) => item.entryId === button.dataset.playQueue))));
-  els.panelContent.querySelectorAll('[data-remove-queue]').forEach((button) => button.addEventListener('click', () => { state.queue.remove(button.dataset.removeQueue); renderPanel(); }));
-  els.panelContent.querySelector('[data-add-queue]')?.addEventListener('click', () => {
-    const tracks = dedupe([...state.searchResults, ...state.songs, ...state.likedSongs, ...state.history,
-      ...state.playlists.flatMap(p => p.songs), ...state.recommendations]);
-    const dialog = document.createElement('dialog');
-    dialog.className = 'queue-picker';
-    dialog.setAttribute('aria-label', 'Add to queue');
-    dialog.innerHTML = '<form method="dialog"><h2>Add to queue</h2><select aria-label="Track"></select><button value="cancel">Cancel</button><button value="next">Play next</button><button value="add">Add</button></form>';
-    const select = dialog.querySelector('select');
-    if (!tracks.length) { navigate('search'); els.search.focus(); return; }
-    tracks.forEach(song => select.add(new Option(song.title + ' · ' + song.artist)));
-    dialog.onclose = () => {
-      const song = tracks[select.selectedIndex];
-      if (dialog.returnValue === 'next') state.queue.playNext(song);
-      if (dialog.returnValue === 'add') state.queue.add(song);
-      dialog.remove();
-      renderPanel();
-    };
-    document.body.append(dialog);
-    dialog.showModal();
+  els.legacyPanel.querySelectorAll('[data-play-queue]').forEach((button) => button.addEventListener('click', () => queuePanelActions.play(button.dataset.playQueue)));
+  els.legacyPanel.querySelectorAll('[data-remove-queue]').forEach((button) => button.addEventListener('click', () => queuePanelActions.remove(button.dataset.removeQueue)));
+  els.legacyPanel.querySelector('[data-add-queue]')?.addEventListener('click', queuePanelActions.add);
+  els.legacyPanel.querySelector('[data-clear-queue]')?.addEventListener('click', queuePanelActions.clear);
+  let draggedEntry;
+  els.legacyPanel.querySelectorAll('.queue-row[draggable="true"]').forEach((row) => {
+    row.addEventListener('dragstart', () => { draggedEntry = row; row.classList.add('dragging'); });
+    row.addEventListener('dragend', () => { draggedEntry?.classList.remove('dragging'); draggedEntry = null; });
+    row.addEventListener('dragover', (event) => { if (draggedEntry) event.preventDefault(); });
+    row.addEventListener('drop', (event) => {
+      if (!draggedEntry) return;
+      event.preventDefault();
+      draggedEntry.classList.remove('dragging');
+      queuePanelActions.move(draggedEntry.dataset.queueEntry, row.dataset.queueEntry);
+      draggedEntry = null;
+    });
   });
-  els.panelContent.querySelector('[data-clear-queue]')?.addEventListener('click', () => { state.queue.clearUpcoming(); renderPanel(); });
-  els.panelContent.querySelectorAll('.queue-row[draggable="true"]').forEach((row) => { row.addEventListener('dragstart', () => { draggedQueueEntry = row.dataset.queueEntry; row.classList.add('dragging'); }); row.addEventListener('dragend', () => row.classList.remove('dragging')); row.addEventListener('dragover', (event) => event.preventDefault()); row.addEventListener('drop', (event) => { event.preventDefault(); const from = state.queue.items.findIndex((item) => item.entryId === draggedQueueEntry); const to = state.queue.items.findIndex((item) => item.entryId === row.dataset.queueEntry); if (state.queue.move(from, to)) renderPanel(); }); });
+}
+function openQueuePicker() {
+  const tracks = dedupe([...state.searchResults, ...state.songs, ...state.likedSongs, ...state.history,
+    ...state.playlists.flatMap(p => p.songs), ...state.recommendations]);
+  if (!tracks.length) { navigate('search'); els.search.focus(); return; }
+  const dialog = document.createElement('dialog');
+  dialog.className = 'queue-picker';
+  dialog.setAttribute('aria-label', 'Add to queue');
+  dialog.innerHTML = '<form method="dialog"><h2>Add to queue</h2><select aria-label="Track"></select><button value="cancel">Cancel</button><button value="next">Play next</button><button value="add">Add</button></form>';
+  const select = dialog.querySelector('select');
+  tracks.forEach(song => select.add(new Option(song.title + ' · ' + song.artist)));
+  dialog.onclose = () => {
+    const song = tracks[select.selectedIndex];
+    if (dialog.returnValue === 'next') state.queue.playNext(song);
+    if (dialog.returnValue === 'add') state.queue.add(song);
+    dialog.remove();
+    if (dialog.returnValue === 'next' || dialog.returnValue === 'add') publishQueueChange();
+  };
+  document.body.append(dialog);
+  dialog.showModal();
 }
 function bindView() {
-  els.root.querySelectorAll('[data-context]').forEach(button => {
-    button.addEventListener('click', () => togglePanel(button.dataset.context, button));
-  });
   els.root.querySelectorAll('[data-route]').forEach((button) => button.addEventListener('click', () => navigate(button.dataset.route)));
   els.root.querySelectorAll('[data-play]').forEach((button) => button.addEventListener('click', () => {
     const row = button.closest('[data-track-index]');
     if (row) playPlaylistTrack(Number(row.dataset.trackIndex));
-    else playSong(findSong(button.dataset.play), collectionFor(button));
+    else if (Object.hasOwn(collectionFields, state.currentView)) playSavedTrack(state.currentView, button.dataset.play);
+    else if (state.currentView === 'search') playSearchTrack(button.dataset.play);
+    else if (state.currentView === 'home') {
+      const buttons = button.closest('.content-section').querySelectorAll('[data-play]');
+      playHomeTrack(button.dataset.play, Array.from(buttons, (node) => node.dataset.play));
+    } else playSong(findSong(button.dataset.play));
   }));
-  els.root.querySelectorAll('[data-like]').forEach((button) => button.addEventListener('click', (event) => { event.stopPropagation(); toggleLike(findSong(button.dataset.like)); }));
-  els.root.querySelectorAll('[data-add-playlist]').forEach((button) => button.addEventListener('click', (event) => { event.stopPropagation(); addToPlaylist(findSong(button.dataset.addPlaylist)); }));
-  els.root.querySelectorAll('[data-category]').forEach((button) => button.addEventListener('click', () => { state.searchCategory = button.dataset.category; if (state.query) search(); else render(); }));
+  els.root.querySelectorAll('[data-like]').forEach((button) => button.addEventListener('click', (event) => { event.stopPropagation(); trackViewActions.like(button.dataset.like); }));
+  els.root.querySelectorAll('[data-add-playlist]').forEach((button) => button.addEventListener('click', (event) => { event.stopPropagation(); trackViewActions.add(button.dataset.addPlaylist); }));
+  els.root.querySelectorAll('[data-category]').forEach((button) => button.addEventListener('click', () => setSearchCategory(button.dataset.category)));
   els.root.querySelector('[data-collapse-now]')?.addEventListener('click', () => navigate('collapse-now'));
   els.root.querySelector('[data-new-playlist]')?.addEventListener('click', () => createPlaylist());
   els.root.querySelector('[data-delete-playlist]')?.addEventListener('click', deletePlaylist);
@@ -642,23 +1079,25 @@ function bindView() {
   els.root.querySelector('#settingsVolume')?.addEventListener('input', (event) => settingsActions.setVolume(event.target.value));
   els.root.querySelector('#syncLyricsSetting')?.addEventListener('change', (event) => settingsActions.setSyncLyrics(event.target.checked));
   els.root.querySelector('#autoReplaySetting')?.addEventListener('change', (event) => settingsActions.setAutoReplay(event.target.checked));
-  els.root.querySelector('#heroSeek')?.addEventListener('input', (event) => { playback.seek(Number(event.target.value)); state.position = Number(event.target.value); renderPlayer(); });
-  els.root.querySelector('#expandedVolume')?.addEventListener('input', (event) => { playback.volume(event.target.value); renderPlayer(); });
-  els.root.querySelector('[data-action="toggle"]')?.addEventListener('click', () => playback.toggle());
-  els.root.querySelector('[data-action="next"]')?.addEventListener('click', nextTrack);
-  els.root.querySelector('[data-action="previous"]')?.addEventListener('click', previousTrack);
-  els.root.querySelector('[data-action="shuffle"]')?.addEventListener('click', () => { state.queue.setShuffle(!state.queue.shuffle); render(); });
-  els.root.querySelector('[data-action="repeat"]')?.addEventListener('click', settingsActions.cycleRepeat);
-  els.root.querySelector('[data-action="mute"]')?.addEventListener('click', () => toggleMute());
 }
-function toggleMute() { state.muted = !state.muted; els.player.volume = state.muted ? 0 : state.volume; renderPlayer(); }
+function toggleMute() {
+  const muted = !state.muted;
+  els.player.volume = muted ? 0 : state.volume;
+  publishState({ muted });
+  renderPlayer();
+}
+function toggleShuffle() {
+  state.queue.setShuffle(!state.queue.shuffle);
+  publishState({});
+  render();
+}
 
 function bindGlobal() {
   compactContext.addEventListener('change', () => {
     const hadContextFocus = els.panel.contains(document.activeElement);
     if (compactContext.matches && state.panelOpen) {
       if (hadContextFocus) closePanel();
-      else { state.panelOpen = false; renderPanel(); }
+      else { publishState({ panelOpen: false }); renderPanel(); }
     } else renderPanel();
   });
   for (const button of document.querySelectorAll('.nav-item')) {
@@ -668,27 +1107,24 @@ function bindGlobal() {
   }
   document.querySelectorAll('.sidebar [data-route], .topbar [data-route]').forEach((button) => button.addEventListener('click', () => navigate(button.dataset.route)));
   document.querySelectorAll('.panel-tab').forEach((button) => button.addEventListener('click', () => setPanel(button.dataset.panel)));
-  document.querySelector('.player-bar [data-action="toggle"]').addEventListener('click', () => playback.toggle());
-  document.querySelector('.player-bar [data-action="next"]').addEventListener('click', nextTrack);
-  document.querySelector('.player-bar [data-action="previous"]').addEventListener('click', previousTrack);
-  document.querySelector('.player-bar [data-action="shuffle"]').addEventListener('click', () => { state.queue.setShuffle(!state.queue.shuffle); render(); });
-  document.querySelector('.player-bar [data-action="repeat"]').addEventListener('click', settingsActions.cycleRepeat);
-  document.getElementById('miniPlayer').addEventListener('click', () => navigate('now'));
-  document.getElementById('playerLyrics').addEventListener('click', event => togglePanel('lyrics', event.currentTarget));
-  document.getElementById('playerQueue').addEventListener('click', event => togglePanel('queue', event.currentTarget));
   document.getElementById('closeContextPanel').addEventListener('click', closePanel);
   els.panel.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); closePanel(); }
   });
-  document.getElementById('muteButton').addEventListener('click', toggleMute);
-  els.seek.addEventListener('input', () => { playback.seek(Number(els.seek.value)); });
-  els.volume.addEventListener('input', () => settingsActions.setVolume(els.volume.value));
-  els.search.addEventListener('input', () => { state.activeSearchToken = null; state.searchResults = []; state.searchStatus = 'idle'; state.query = els.search.value; els.clearSearch.hidden = !state.query; if (state.currentView !== 'search') state.currentView = 'search'; renderView(); });
+  els.search.addEventListener('input', () => { resetSearch(els.search.value); if (state.currentView !== 'search') state.currentView = 'search'; renderView(); });
   els.search.addEventListener('keydown', (event) => { if (event.key === 'Enter') search(); });
-  els.clearSearch.addEventListener('click', () => { els.search.value = ''; metadata.cancelKind('search'); state.activeSearchToken = null; state.searchResults = []; state.searchStatus = 'idle'; state.query = ''; els.clearSearch.hidden = true; render(); });
-  els.player.addEventListener('timeupdate', () => { state.position = els.player.currentTime || 0; state.duration = Number.isFinite(els.player.duration) ? els.player.duration : state.duration; renderPlayer(); if (state.syncLyrics && state.currentSong?.lyricsLines?.length) { const active = state.currentSong.lyricsLines.reduce((index, line, i) => Number(line.start) <= state.position ? i : index, -1); const changed = active !== state.activeLyricIndex; state.activeLyricIndex = active; els.panelContent.querySelectorAll('.lyric-line').forEach((line, i) => line.classList.toggle('active', i === active)); if (changed && active >= 0) els.panelContent.querySelector(`[data-lyric-index="${active}"]`)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' }); } });
-  els.player.addEventListener('loadedmetadata', () => { state.duration = els.player.duration || durationSeconds(state.currentSong); renderPlayer(); });
-  els.player.addEventListener('ended', nextTrack);
+  els.clearSearch.addEventListener('click', () => { els.search.value = ''; metadata.cancelKind('search'); resetSearch(''); render(); });
+  els.player.addEventListener('timeupdate', () => {
+    state.position = els.player.currentTime || 0;
+    state.duration = Number.isFinite(els.player.duration) ? els.player.duration : state.duration;
+    updatePlaybackProgress();
+    updateLyricCursor();
+  });
+  els.player.addEventListener('loadedmetadata', () => {
+    state.duration = els.player.duration || durationSeconds(state.currentSong);
+    updatePlaybackProgress();
+  });
+  els.player.addEventListener('ended', () => nextTrack({ automatic: true }));
   els.panel.querySelector('.panel-tabs').addEventListener('keydown', event => {
     if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
     event.preventDefault();
@@ -696,7 +1132,12 @@ function bindGlobal() {
     els.panel.querySelector('.panel-tab.active').focus();
   });
   document.addEventListener('keydown', (event) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); els.search.focus(); return; }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      if (state.currentView === 'now') navigate('search');
+      else els.search.focus();
+      return;
+    }
     if (event.defaultPrevented || document.querySelector('dialog[open]')) return;
     const active = document.activeElement;
     const typing = active && (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(active.tagName) || active.isContentEditable);
@@ -704,10 +1145,10 @@ function bindGlobal() {
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
       const offset = event.key === 'ArrowRight' ? 5 : -5;
-      playback.seek((Number(els.player.currentTime) || 0) + offset);
+      playerActions.seek((Number(els.player.currentTime) || 0) + offset);
     } else if (event.key === ' ') {
       event.preventDefault();
-      playback.toggle();
+      playerActions.toggle();
     }
   });
 }
@@ -723,7 +1164,18 @@ async function bootstrap() {
   state.musicFolder = settings?.musicFolder || ''; state.autoReplay = Boolean(settings?.autoReplay); state.syncLyrics = settings?.syncLyrics !== false; state.queue.setRepeat(state.autoReplay ? 'one' : 'off');
   state.songs = await api.getLocalSongs(); state.volume = Math.max(0, Math.min(1, state.volume)); els.player.volume = state.volume;
   try { const cacheFiles = await api.getCacheFiles(); state.cacheInfo = `${Array.isArray(cacheFiles) ? cacheFiles.length : 0} cached files`; } catch { state.cacheInfo = 'Cache information unavailable'; }
-  playback = window.SeynPlayback.createPlaybackController({ audio: els.player, api, state, queue: state.queue, setState: (update) => { const next = typeof update === 'function' ? update(state) : update; publishState(next); renderPlayer(); }, emitMetric: emitPerformanceMetric, performanceNow, onTrackReady: trackReady, onError: () => render() });
+  playback = window.SeynPlayback.createPlaybackController({
+    audio: els.player, api, state, queue: state.queue,
+    setState(update) {
+      const next = typeof update === 'function' ? update(state) : update;
+      const labelChanged = next.playing !== state.playing || next.playbackStatus !== state.playbackStatus;
+      publishState(next);
+      if (labelChanged) refreshLegacyQueueLabel();
+      renderPlayer();
+      updatePlaybackProgress();
+    },
+    emitMetric: emitPerformanceMetric, performanceNow, onTrackReady: trackReady, onError: () => render(),
+  });
   bindGlobal(); bindPlaylistDrag(); render(); refreshRecommendations();
 }
 bootstrap();

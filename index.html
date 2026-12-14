@@ -45,13 +45,20 @@
     </main>
     <aside id="contextPanel" class="context-panel" aria-label="Now playing context">
       <div class="panel-header"><div class="panel-tabs" role="tablist"><button class="panel-tab active" data-panel="lyrics" role="tab" aria-selected="true">Lyrics</button><button class="panel-tab" data-panel="queue" role="tab" aria-selected="false">Queue</button></div><button id="closeContextPanel" class="icon-button panel-close" aria-label="Collapse context panel"><span data-icon="close"></span></button></div>
-      <div id="panelContent" class="panel-content"></div>
+      <div id="panelContent" class="panel-content">
+        <div id="legacyPanel" hidden></div>
+        <div id="reactPanel" hidden></div>
+      </div>
     </aside>
   </div>
   <footer class="player-bar" aria-label="Playback controls">
+    <div id="legacyPlayer" hidden></div>
+    <div id="reactPlayer" hidden></div>
+    <template id="legacyPlayerTemplate">
     <button id="miniPlayer" class="mini-track" aria-label="Open now playing"><img id="miniArt" alt=""><span><strong id="miniTitle">Nothing playing</strong><small id="miniArtist">Select a song</small></span></button>
     <div class="player-controls"><div class="transport"><button class="transport-button" data-action="shuffle" aria-label="Shuffle"><span data-icon="shuffle"></span></button><button class="transport-button" data-action="previous" aria-label="Previous"><span data-icon="previous"></span></button><button id="playButton" class="play-button" data-action="toggle" aria-label="Play"><span data-icon="play"></span></button><button class="transport-button" data-action="next" aria-label="Next"><span data-icon="next"></span></button><button class="transport-button" data-action="repeat" aria-label="Repeat"><span data-icon="repeat"></span></button></div><div class="progress-row"><span id="elapsed">0:00</span><input id="seek" type="range" min="0" max="100" value="0" aria-label="Seek"><span id="duration">0:00</span></div></div>
     <div class="player-actions"><button class="icon-button" id="playerLyrics" aria-label="Toggle lyrics"><span data-icon="lyrics"></span></button><button class="icon-button" id="playerQueue" aria-label="Toggle queue"><span data-icon="queue"></span></button><button class="icon-button" id="muteButton" aria-label="Mute"><span data-icon="volume"></span></button><input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume"></div>
+    </template>
   </footer>
   <audio id="player" preload="metadata"></audio>
   <script src="src/renderer/windowControls.js"></script>

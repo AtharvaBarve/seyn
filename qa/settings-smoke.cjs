@@ -14,6 +14,8 @@ app.setPath('userData', profile);
 fs.mkdirSync(cache);
 fs.copyFileSync(path.join(fixtures, 'Alpha.mp3'), path.join(cache, 'audit000001.mp3'));
 fs.writeFileSync(settingsPath, JSON.stringify({ musicFolder: fixtures, volume: 0.05,
+  liked: ['old'], likedSongs: [{ id: 'old', title: 'Old track' }],
+  playlists: [{ id: 'keep', name: 'Keep', songs: [] }],
   history: [{ id: 'old', title: 'Old track' }], playCounts: { old: 1 } }));
 fs.mkdirSync(output, { recursive: true });
 
@@ -67,6 +69,9 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await js('typeof require'), 'undefined');
       assert.equal(await js('location.protocol'), 'file:');
       await until(() => js('!document.querySelector(".window-titlebar").hidden'), 'Linux title bar unavailable');
+      if (expectedView === 'legacy') await js('setSettingsView("legacy")');
+      await js(`const browse = settingsActions.browseFolder;
+        settingsActions.browseFolder = () => (window.folderResult = browse()); void 0;`);
       const openSettings = async () => js(`new Promise(resolve => {
         const start = performance.now();
         const ready = () => document.querySelector('.settings-list');
@@ -109,21 +114,40 @@ app.once('browser-window-created', (_, win) => {
         settingsVolume.dispatchEvent(new Event('input', { bubbles: true }))`);
       await until(() => saved().volume === 0.18, 'Volume was not persisted');
       assert.equal(await js('player.volume'), 0.18);
+      const beforeClear = saved();
       await click('[data-clear-history]');
       await until(() => saved().history.length === 0, 'History was not cleared');
-      assert.deepEqual(saved().playCounts, { old: 1 });
+      assert.deepEqual(saved().playCounts, {});
+      assert.deepEqual(await js('[state.history, state.playCounts]'), [[], {}]);
+      for (const key of ['liked', 'likedSongs', 'playlists']) {
+        assert.deepEqual(saved()[key], beforeClear[key]);
+        assert.deepEqual(await js(`state.${key}`), beforeClear[key]);
+      }
+      assert.ok(fs.existsSync(path.join(cache, 'audit000001.mp3')));
       await click('[data-clear-cache]');
       await until(() => js('document.querySelector(".settings-list").textContent.includes("0 cached files")'), 'Cache count did not refresh');
       assert.equal(fs.existsSync(path.join(cache, 'audit000001.mp3')), false);
 
-      const previousLibrarySize = await js('state.songs.length');
-      await click('[data-browse-folder]');
-      await until(() => js('state.songs.length === 0'), 'Baseline folder cancellation behavior changed');
+      const previousSongs = await js('state.songs');
+      assert.ok(previousSongs.length);
+      const choose = async choice => {
+        folderChoice = choice;
+        await click('[data-browse-folder]');
+        await js('window.folderResult');
+      };
+      await choose({ canceled: true, filePaths: [] });
+      assert.deepEqual(await js('state.songs'), previousSongs);
+      assert.equal(await js('state.musicFolder'), fixtures);
       assert.equal(saved().musicFolder, fixtures);
-      folderChoice = { canceled: false, filePaths: [fixtures] };
-      await click('[data-browse-folder]');
-      await until(() => js(`state.songs.length === ${previousLibrarySize}`), 'Library did not reload');
+      const empty = fs.mkdtempSync(path.join(profile, 'empty-'));
+      await choose({ canceled: false, filePaths: [empty] });
+      assert.deepEqual(await js('state.songs'), []);
+      assert.equal(await js('state.musicFolder'), empty);
+      assert.equal(saved().musicFolder, empty);
+      await choose({ canceled: false, filePaths: [fixtures] });
+      assert.deepEqual(await js('state.songs'), previousSongs);
       await route('library');
+      await until(() => js('!!document.querySelector("#reactView .track-row")'), 'Library did not mount');
       await js('window.audioBefore = player; window.pauses = 0; player.addEventListener("pause", () => window.pauses++)');
       const clickToPlayingMs = await js(`new Promise(resolve => {
         const start = performance.now();
@@ -143,7 +167,7 @@ app.once('browser-window-created', (_, win) => {
       const seekMs = await js(`new Promise(resolve => {
         const start = performance.now();
         player.addEventListener('seeked', () => resolve(performance.now() - start), {once:true});
-        seek.value = '15'; seek.dispatchEvent(new Event('input'));
+        seek.value = '15'; seek.dispatchEvent(new Event('input', { bubbles: true }));
       })`);
       assert.ok((await media()).time >= 14.9);
       if (expectedView === 'react') {
@@ -169,9 +193,7 @@ app.once('browser-window-created', (_, win) => {
       await click('#closeContextPanel');
       assert.equal(await js('document.querySelector(".workspace").inert'), false);
       const metrics = { startupMs, memory, firstEntryMs, warmEntryMedianMs: median(entries), clickToPlayingMs, seekMs,
-        navigationAudioBeforeSec: before.time, navigationAudioAfterSec: after.time, metadataCallsDuringNavigation: 0,
-        existingIssues: ['Cancelling folder selection clears the in-memory library while retaining the saved folder',
-          'Clearing history leaves play counts intact'] };
+        navigationAudioBeforeSec: before.time, navigationAudioAfterSec: after.time, metadataCallsDuringNavigation: 0 };
       fs.writeFileSync(path.join(output, 'metrics.json'), JSON.stringify(metrics, null, 2));
       console.log(JSON.stringify(metrics));
       app.quit();
