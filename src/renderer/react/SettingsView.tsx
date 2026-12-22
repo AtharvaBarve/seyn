@@ -1,6 +1,6 @@
 import { createElement, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import type { SettingsProps, Theme } from './contracts';
+import type { AppearanceStyle, SettingsProps, Theme } from './contracts';
 
 function SettingRow({ title, description, children }: {
   title: string;
@@ -33,7 +33,15 @@ export function SettingsView({ subscribe, getSnapshot, trackKey, artUrl, fallbac
       <div className="view-heading"><div><h1 className="view-title">Settings</h1></div></div>
       <div className="settings-list">
         <h2 className="settings-group-title">Appearance</h2>
-        <SettingRow title="Theme" description="Dynamic accents derived from the current artwork.">
+        <SettingRow title="Style">
+          <select className="setting-select" id="appearanceStyleSelect" value={settings.appearanceStyle}
+            onChange={(event) => void actions.setAppearanceStyle(event.currentTarget.value as AppearanceStyle)}>
+            <button type="button">{createElement('selectedcontent')}</button>
+            <option value="seyn">Seyn</option>
+            <option value="warm">Warm</option>
+          </select>
+        </SettingRow>
+        <SettingRow title="Color mode" description="Dynamic accents derived from the current artwork.">
           <select className="setting-select" id="themeSelect" value={settings.theme}
             onChange={(event) => actions.setTheme(event.currentTarget.value as Theme)}>
             <button type="button">{createElement('selectedcontent')}</button>

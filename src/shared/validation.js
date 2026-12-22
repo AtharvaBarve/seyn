@@ -12,6 +12,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   autoReplay: false,
   syncLyrics: true,
   theme: 'dark',
+  appearanceStyle: 'seyn',
 });
 
 function clamp(value, min, max) {
@@ -38,6 +39,7 @@ function normalizeSettings(input = {}) {
     autoReplay: Boolean(source.autoReplay),
     syncLyrics: source.syncLyrics !== false,
     theme: ['dark', 'light', 'oled'].includes(source.theme) ? source.theme : 'dark',
+    appearanceStyle: source.appearanceStyle === 'warm' ? 'warm' : DEFAULT_SETTINGS.appearanceStyle,
   };
 }
 

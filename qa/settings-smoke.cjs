@@ -41,6 +41,8 @@ app.once('browser-window-created', (_, win) => {
   const js = expression => web.executeJavaScript(expression, true);
   const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const route = name => click(`.nav-item[data-route="${name}"]`);
+  const selectStyle = style => js(`appearanceStyleSelect.value = ${JSON.stringify(style)};
+    appearanceStyleSelect.dispatchEvent(new Event('change', { bubbles: true }))`);
   const media = () => js(`({time: player.currentTime, paused: player.paused, source: player.currentSrc,
     same: player === window.audioBefore, pauses: window.pauses})`);
   const saved = () => require('./read-profile.cjs')(profile);
@@ -107,6 +109,7 @@ app.once('browser-window-created', (_, win) => {
       const memory = app.getAppMetrics().filter(process => ['Browser', 'Tab', 'GPU'].includes(process.type))
         .map(({ type, memory }) => ({ type, rssMiB: +(memory.workingSetSize / 1024).toFixed(1) }));
       assert.equal(await js("getComputedStyle(themeSelect, '::picker(select)').appearance"), 'base-select');
+      assert.equal(await js('appearanceStyleSelect.value'), 'seyn');
       await shot('dark');
       for (const mode of ['oled', 'light']) {
         await js(`themeSelect.value = '${mode}'; themeSelect.dispatchEvent(new Event('change', { bubbles: true }))`);
@@ -194,6 +197,13 @@ app.once('browser-window-created', (_, win) => {
       const before = await media();
       for (let i = 0; i < 8; i++) { await openSettings(); await route('library'); }
       await openSettings();
+      await selectStyle('warm');
+      await until(() => js('document.documentElement.classList.contains("calendar-preview")'), 'Warm style was not applied');
+      assert.equal(saved().appearanceStyle, 'warm');
+      assert.equal(await js('document.documentElement.dataset.theme'), 'light');
+      await selectStyle('seyn');
+      await until(() => js('!document.documentElement.classList.contains("calendar-preview")'), 'Seyn style was not restored');
+      assert.equal(saved().appearanceStyle, 'seyn');
       await wait(280);
       const after = await media();
       assert.ok(after.same && !after.paused && after.time > before.time && after.source === before.source);

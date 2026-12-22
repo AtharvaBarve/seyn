@@ -1,10 +1,12 @@
 import type { Track } from './collection/TrackCollection';
 
 export type Theme = 'dark' | 'oled' | 'light';
+export type AppearanceStyle = 'seyn' | 'warm';
 
 export type SettingsSnapshot = Readonly<{
   history: readonly Track[];
   theme: Theme;
+  appearanceStyle: AppearanceStyle;
   volume: number;
   autoReplay: boolean;
   syncLyrics: boolean;
@@ -20,6 +22,7 @@ export interface SettingsProps {
   subscribe: (listener: () => void) => () => void;
   actions: {
     setTheme: (theme: Theme) => void;
+    setAppearanceStyle: (style: AppearanceStyle) => Promise<void>;
     setVolume: (volume: string) => void;
     setAutoReplay: (enabled: boolean) => void;
     setSyncLyrics: (enabled: boolean) => void;

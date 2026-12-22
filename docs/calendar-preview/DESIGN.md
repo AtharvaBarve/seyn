@@ -1,6 +1,8 @@
-# Seyn calendar-inspired preview
+# Warm appearance style
 
-Run `npm start -- --seyn-calendar-preview` to open the preview. Run `npm start` for the regular appearance. Both use the same Seyn layout, music library, and theme setting.
+Choose **Warm** under **Settings → Appearance → Style** to apply the Luma Events–inspired styling. **Seyn** is the default style, with a monochrome palette, an artwork shelf, and pill-shaped controls. The selected style is saved in the local profile. The color mode and music library are shared.
+
+`npm start -- --seyn-calendar-preview` still opens Warm for that launch. The saved preference changes only when you choose a style in Settings.
 
 ## References
 
@@ -11,5 +13,5 @@ Run `npm start -- --seyn-calendar-preview` to open the preview. Run `npm start` 
 ## Layout and interaction
 
 - Seyn's sidebar, global search, browsing views, compact player, and Lyrics and Queue panels keep their usual positions and responsive behavior.
-- Dark mode uses a near-black canvas, warm plum and brown lighting toward the top, and charcoal cards with a subtle outline and 10–12 px corners. Light and OLED modes have their own surface colors. Typography uses Seyn's installed Plex Sans.
+- Dark mode uses a near-black canvas, warm plum and brown lighting toward the top, and charcoal cards with 10–12 px corners. The change in surface color defines cards and lists. Light and OLED modes have their own surface colors. Typography uses Seyn's installed Plex Sans.
 - Home keeps the full Continue listening shelf and the recommendations list in their usual order. Playlists retain their square cover art above the title and song count.

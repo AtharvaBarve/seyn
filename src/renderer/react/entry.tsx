@@ -150,8 +150,6 @@ function App({ ui }: { ui: UI }) {
             <button id="clearSearch" className="icon-button subtle" aria-label="Clear search" hidden={!shell.query}
               onClick={() => ui.searchInput('')}>{icon('close')}</button>
           </div>
-          <div className="top-actions"><button className="icon-button" data-route="settings" aria-label="Open settings"
-            onClick={() => ui.navigate('settings')}>{icon('settings')}</button></div>
         </header>
         <div id="viewRoot" className="view-root"><div id="reactView">{region(currentView)}</div></div>
       </main>
@@ -187,8 +185,5 @@ function App({ ui }: { ui: UI }) {
 }
 
 export function mountApp(container: HTMLElement, ui: UI) {
-  if (new URLSearchParams(window.location.search).get('preview') === 'calendar') {
-    document.documentElement.classList.add('calendar-preview');
-  }
   createRoot(container).render(<Boundary label="Seyn"><App ui={ui} /></Boundary>);
 }

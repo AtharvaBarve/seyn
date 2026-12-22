@@ -3,7 +3,7 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.SeynSettings = api;
 }(typeof window !== 'undefined' ? window : globalThis, () => {
-  function createSettingsActions({ state, api, trackKey, publish, applyTheme, setVolume, persist }) {
+  function createSettingsActions({ state, api, trackKey, publish, applyTheme, applyAppearanceStyle, setVolume, persist }) {
     function setAutoReplay(autoReplay) {
       state.queue.setRepeat(autoReplay ? 'one' : 'off');
       publish({ autoReplay });
@@ -15,6 +15,13 @@
         publish({ theme });
         persist({ theme });
         applyTheme(theme);
+      },
+      async setAppearanceStyle(appearanceStyle) {
+        if (appearanceStyle !== 'seyn' && appearanceStyle !== 'warm') return;
+        if (await persist({ appearanceStyle })) {
+          applyAppearanceStyle(appearanceStyle);
+          publish({ appearanceStyle });
+        }
       },
       setVolume(value) {
         setVolume(value);

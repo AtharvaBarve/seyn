@@ -14,15 +14,24 @@ test('normalizes settings and clamps volume', () => {
   const settings = normalizeSettings({ volume: 4, theme: 'unknown', liked: [1, 'abc'] });
   assert.equal(settings.volume, 1);
   assert.equal(settings.theme, 'dark');
+  assert.equal(settings.appearanceStyle, 'seyn');
   assert.deepEqual(settings.liked, ['abc']);
   assert.equal(settings.schemaVersion, 1);
   assert.equal(normalizeSettings({ theme: 'oled' }).theme, 'oled');
+  assert.equal(normalizeSettings({ appearanceStyle: 'unknown' }).appearanceStyle, 'seyn');
 });
 
 test('merges only supported settings fields', () => {
   const settings = mergeSettings({ volume: 0.5 }, { volume: 0.25, unknown: 'ignored' });
   assert.equal(settings.volume, 0.25);
   assert.equal(settings.unknown, undefined);
+});
+
+test('merges appearance style and color mode independently', () => {
+  const warm = mergeSettings({ theme: 'oled' }, { appearanceStyle: 'warm' });
+  assert.equal(warm.appearanceStyle, 'warm');
+  assert.equal(warm.theme, 'oled');
+  assert.equal(mergeSettings(warm, { theme: 'light' }).appearanceStyle, 'warm');
 });
 
 test('validates YouTube video IDs', () => {

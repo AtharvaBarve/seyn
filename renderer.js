@@ -43,15 +43,15 @@ const icons = {
 const state = {
   currentView: 'home', previousView: 'home', panel: 'lyrics', panelOpen: false,
   currentSong: null, playbackStatus: 'idle', playbackError: '', playing: false,
-  position: 0, duration: 0, volume: 0.8, muted: false, theme: 'dark', syncLyrics: true,
+  position: 0, duration: 0, volume: 0.8, muted: false, theme: 'dark', appearanceStyle: 'seyn', syncLyrics: true,
   autoReplay: false, songs: [], videos: [], searchResults: [], query: '', searchCategory: 'songs',
   searchStatus: 'idle', recommendations: [], similarSongs: [], liked: [], likedSongs: [],
   history: [], historySort: 'first-played', playlists: [], playCounts: {}, selectedPlaylistId: null, lyricsToken: 0, lyricsStatus: 'idle', activeLyricIndex: -1,
   similarToken: 0, recommendationKind: null, queue: createQueueModel(), palette: null,
 };
 const store = createStore(state);
-const settingsSnapshot = store.selectSnapshot(({ theme, volume, autoReplay, syncLyrics, musicFolder, cacheInfo, history }) => ({
-  theme, volume, autoReplay, syncLyrics, musicFolder, cacheInfo, history,
+const settingsSnapshot = store.selectSnapshot(({ theme, appearanceStyle, volume, autoReplay, syncLyrics, musicFolder, cacheInfo, history }) => ({
+  theme, appearanceStyle, volume, autoReplay, syncLyrics, musicFolder, cacheInfo, history,
 }));
 const collectionFields = { library: 'songs', history: 'history', likes: 'likedSongs' };
 const historyTitleOrder = new WeakMap();
@@ -209,6 +209,7 @@ let lastAudibleVolume = state.volume;
 const settingsActions = window.SeynSettings.createSettingsActions({
   state, api, trackKey, publish: publishState, persist: saveSettings,
   applyTheme: (mode) => themeController?.applyMode(mode),
+  applyAppearanceStyle,
   setVolume: setPlaybackVolume,
 });
 const playlists = window.SeynPlaylists.createPlaylistActions({
@@ -273,6 +274,7 @@ function artworkSources(song) { return { low: artUrl(song, { size: 'compact' }),
 function formatTime(value) { const seconds = Math.max(0, Math.floor(Number(value) || 0)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`; }
 function durationSeconds(song) { if (Number.isFinite(Number(song?.seconds))) return Number(song.seconds); const value = String(song?.duration || '0:00').split(':').map(Number); return value.length === 2 ? value[0] * 60 + value[1] : Number(value[0]) || 0; }
 function publishState(patch) { store.setState(current => Object.assign(current, patch)); }
+function applyAppearanceStyle(style) { document.documentElement.classList.toggle('calendar-preview', style === 'warm'); }
 async function saveSettings(patch) {
   try {
     await api.setSettings(patch);
@@ -769,6 +771,8 @@ async function bootstrap() {
   Object.assign(state, settings || {});
   state.theme = ['dark', 'light', 'oled'].includes(state.theme) ? state.theme : 'dark';
   themeController?.applyMode(state.theme);
+  if (new URLSearchParams(location.search).get('preview') === 'calendar') state.appearanceStyle = 'warm';
+  applyAppearanceStyle(state.appearanceStyle);
   state.volume = Number.isFinite(Number(state.volume)) ? Number(state.volume) : 0.8;
   state.liked = Array.isArray(state.liked) ? state.liked : []; state.likedSongs = Array.isArray(state.likedSongs) ? state.likedSongs : []; state.playlists = Array.isArray(state.playlists) ? state.playlists : []; state.playCounts = state.playCounts || {};
   const savedHistory = Array.isArray(settings?.history) ? settings.history : [];
