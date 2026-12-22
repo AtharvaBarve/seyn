@@ -1,6 +1,9 @@
+import type { Track } from './collection/TrackCollection';
+
 export type Theme = 'dark' | 'oled' | 'light';
 
 export type SettingsSnapshot = Readonly<{
+  history: readonly Track[];
   theme: Theme;
   volume: number;
   autoReplay: boolean;
@@ -10,6 +13,9 @@ export type SettingsSnapshot = Readonly<{
 }>;
 
 export interface SettingsProps {
+  artUrl: (track: Track) => string;
+  fallbackArt: string;
+  trackKey: (track: Track) => string;
   getSnapshot: () => SettingsSnapshot;
   subscribe: (listener: () => void) => () => void;
   actions: {
@@ -19,6 +25,7 @@ export interface SettingsProps {
     setSyncLyrics: (enabled: boolean) => void;
     browseFolder: () => Promise<void>;
     clearCache: () => Promise<void>;
+    removeHistorySong: (key: string) => Promise<boolean>;
     clearHistory: () => void;
   };
 }

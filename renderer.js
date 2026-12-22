@@ -50,8 +50,8 @@ const state = {
   similarToken: 0, recommendationKind: null, queue: createQueueModel(), palette: null,
 };
 const store = createStore(state);
-const settingsSnapshot = store.selectSnapshot(({ theme, volume, autoReplay, syncLyrics, musicFolder, cacheInfo }) => ({
-  theme, volume, autoReplay, syncLyrics, musicFolder, cacheInfo,
+const settingsSnapshot = store.selectSnapshot(({ theme, volume, autoReplay, syncLyrics, musicFolder, cacheInfo, history }) => ({
+  theme, volume, autoReplay, syncLyrics, musicFolder, cacheInfo, history,
 }));
 const collectionFields = { library: 'songs', history: 'history', likes: 'likedSongs' };
 const historyTitleOrder = new WeakMap();
@@ -207,7 +207,7 @@ const player = document.getElementById('player');
 const api = window.electronAPI;
 let lastAudibleVolume = state.volume;
 const settingsActions = window.SeynSettings.createSettingsActions({
-  state, api, publish: publishState,
+  state, api, trackKey, publish: publishState, persist: saveSettings,
   applyTheme: (mode) => themeController?.applyMode(mode),
   setVolume: setPlaybackVolume,
 });
@@ -217,7 +217,6 @@ const playlists = window.SeynPlaylists.createPlaylistActions({
 const playlistViewActions = {
   open: openPlaylist, back: backFromPlaylist, create: () => createPlaylist(), delete: deletePlaylist,
   editTrack: editPlaylistTracks, play: playPlaylistTrack,
-  move: (id, index, offset, track) => playlists.editTracks(id, index, offset, track),
   like: (index) => toggleLike(selectedPlaylist()?.songs?.[index]),
   add: (index) => addToPlaylist(selectedPlaylist()?.songs?.[index]),
 };
@@ -274,8 +273,15 @@ function artworkSources(song) { return { low: artUrl(song, { size: 'compact' }),
 function formatTime(value) { const seconds = Math.max(0, Math.floor(Number(value) || 0)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`; }
 function durationSeconds(song) { if (Number.isFinite(Number(song?.seconds))) return Number(song.seconds); const value = String(song?.duration || '0:00').split(':').map(Number); return value.length === 2 ? value[0] * 60 + value[1] : Number(value[0]) || 0; }
 function publishState(patch) { store.setState(current => Object.assign(current, patch)); }
-function saveSettings(patch) {
-  void api.setSettings(patch).catch((error) => console.warn('[settings] save failed', error));
+async function saveSettings(patch) {
+  try {
+    await api.setSettings(patch);
+    return true;
+  } catch (error) {
+    console.warn('[settings] save failed', error);
+    publishState({ storageError: 'Couldn’t save this change. Check available disk space and write access to your profile, then try again.' });
+    return false;
+  }
 }
 function dedupe(items) { const seen = new Set(); return (items || []).filter((item) => { const key = trackKey(item); if (seen.has(key)) return false; seen.add(key); return true; }); }
 function setRange(input, value, max) { if (!input) return; const ratio = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0; input.style.setProperty('--progress', `${ratio}%`); }
@@ -379,10 +385,8 @@ function editPlaylistTracks(index, offset) {
   const playlist = selectedPlaylist();
   if (!playlist || !playlists.editTracks(playlist.id, index, offset)) return;
   const target = Math.min(index + offset, selectedPlaylist().songs.length - 1);
-  const action = offset === 0 ? 'remove' : offset < 0 ? 'up' : 'down';
   focusPlaylistControl(
-    `[data-playlist-${action}="${target}"]:enabled`,
-    `[data-playlist-up="${target}"]:enabled, [data-playlist-down="${target}"]:enabled`,
+    offset === 0 ? `[data-playlist-remove="${target}"]` : `[data-track-index="${target}"] [data-play]`,
     '[data-playlist-back]',
   );
 }
@@ -689,10 +693,11 @@ function toggleShuffle() {
 
 const presentation = { icons, trackKey, artUrl, formatTime, fallbackArt: FALLBACK_ART };
 const ui = {
-  shell: store.selectSnapshot(({ currentView, previousView, panelOpen, panel, liked, query, dialog }) => ({
-    currentView, previousView, panelOpen, panel, likeCount: liked.length, query, dialog, compact: compactContext.matches,
+  shell: store.selectSnapshot(({ currentView, previousView, panelOpen, panel, liked, query, dialog, storageError }) => ({
+    currentView, previousView, panelOpen, panel, likeCount: liked.length, query, dialog, storageError, compact: compactContext.matches,
   })),
   bridge: window.seynWindow, icons, navigate, routeReady, closePanel, setPanel,
+  dismissStorageError: () => publishState({ storageError: null }),
   dismiss: () => publishState({ dialog: null }),
   searchInput(query) {
     if (!query) metadata.cancelKind('search');
@@ -700,7 +705,7 @@ const ui = {
     if (state.currentView !== 'search') navigate('search');
   },
   submit: search,
-  settings: { ...settingsSnapshot, actions: settingsActions },
+  settings: { ...settingsSnapshot, trackKey, artUrl, fallbackArt: FALLBACK_ART, actions: settingsActions },
   playlists: { ...playlistSnapshot, ...presentation, actions: playlistViewActions },
   search: { ...searchSnapshot, ...presentation,
     actions: { ...trackViewActions, play: playSearchTrack, selectCategory: setSearchCategory, retry: search } },

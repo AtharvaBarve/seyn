@@ -78,6 +78,7 @@ app.once('browser-window-created', (_, win) => {
         assert.equal(await js('state.playlists[0].songs[0].title'), 'Beta');
         await route('settings');
         await click('[data-clear-history]');
+      await click('[data-confirm-clear-history]');
         await route('history');
         await present('#reactView .empty');
         assert.deepEqual(await rows(), []);

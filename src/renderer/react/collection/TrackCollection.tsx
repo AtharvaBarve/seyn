@@ -1,5 +1,9 @@
+import { closestCenter, DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { createPortal } from 'react-dom';
 import { VirtualList } from './VirtualList';
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 
 export type Track = Readonly<{
@@ -75,22 +79,21 @@ type RowProps = Omit<TrackPresentation, 'trackKey'> & {
   showLike: boolean;
   showAdd: boolean;
   reorderable: boolean;
-  canMoveUp: boolean;
-  canMoveDown: boolean;
 };
 
 const TrackRow = memo(function TrackRow({
   track, songKey, index, current, playing, liked, showLike, showAdd, reorderable,
-  canMoveUp, canMoveDown, icons, artUrl, fallbackArt, formatTime,
+  icons, artUrl, fallbackArt, formatTime,
 }: RowProps) {
   const title = track.title || 'track';
   const duration = typeof track.duration === 'string' ? track.duration : track.duration ? formatTime(track.duration) : '—';
   return (
     <div className={current ? 'track-row current' : 'track-row'}
-      data-song-key={songKey} data-track-index={index} draggable={canMoveUp || canMoveDown}>
+      data-song-key={songKey} data-track-index={index}>
       <span className="index">{playing ? collectionIcon(icons.equalizer) : index + 1}</span>
       <TrackArtwork url={artUrl(track)} fallback={fallbackArt} alt={`Artwork for ${title}`} />
-      <button className="track-copy" data-play={songKey} aria-label={`Play ${track.title ?? ''}`}>
+      <button className="track-copy" data-play={songKey} title={reorderable ? 'Drag to reorder · Alt + Up or Down' : undefined}
+        aria-keyshortcuts={reorderable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined} aria-label={`Play ${track.title ?? ''}`}>
         <strong>{track.title || 'Untitled'}</strong><small>{track.artist || track.author || 'Unknown artist'}</small>
       </button>
       <span className="duration">{duration}</span>
@@ -99,13 +102,20 @@ const TrackRow = memo(function TrackRow({
       {showAdd && <button className="row-action" data-add-playlist={songKey}
         aria-label={`Add ${title} to playlist`}>{collectionIcon(icons.plus)}</button>}
       {reorderable && <div className="playlist-actions">
-        <button data-playlist-up={index} aria-label={`Move ${title} up`} disabled={!canMoveUp}>{collectionIcon(icons.down)}</button>
-        <button data-playlist-down={index} aria-label={`Move ${title} down`} disabled={!canMoveDown}>{collectionIcon(icons.down)}</button>
         <button data-playlist-remove={index} aria-label={`Remove ${title} from playlist`}>{collectionIcon(icons.close)}</button>
       </div>}
     </div>
   );
 });
+
+function SortableTrack({ id, children }: { id: string; children: ReactNode }) {
+  const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({ id });
+  return <div ref={setNodeRef} className="playlist-sortable" data-lifted={isDragging || undefined}
+    style={{ transform: CSS.Transform.toString(transform), transition }}
+    onPointerDown={event => {
+      if (!(event.target as Element).closest('button:not([data-play])')) listeners?.onPointerDown?.(event);
+    }}>{children}</div>;
+}
 
 interface TrackCollectionProps extends TrackPresentation, TrackCollectionSnapshot {
   actions: TrackActions;
@@ -125,6 +135,11 @@ export function TrackCollection({
       return { track, songKey, key: JSON.stringify([songKey, occurrence]) };
     });
   }, [tracks, trackKey, history]);
+  const ids = useMemo(() => rows.map(row => row.key), [rows]);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const dragIndex = dragId === null ? -1 : ids.indexOf(dragId);
+  const dragged = rows[dragIndex]?.track;
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const likedKeys = useMemo(() => new Set(liked), [liked]);
   const reorderable = Boolean(actions.editTrack);
   const currentHistoryIndex = history ? rows.findIndex(row => row.songKey === currentKey) : -1;
@@ -139,22 +154,49 @@ export function TrackCollection({
     if (!button || 'play' in button.dataset) actions.play(index);
     else if ('like' in button.dataset) actions.like?.(index);
     else if ('addPlaylist' in button.dataset) actions.add?.(index);
-    else if ('playlistUp' in button.dataset) actions.editTrack?.(index, -1);
-    else if ('playlistDown' in button.dataset) actions.editTrack?.(index, 1);
     else if ('playlistRemove' in button.dataset) actions.editTrack?.(index, 0);
   }
 
   function renderRow({ track, songKey, key }: typeof rows[number], index: number) {
     const current = history ? index === currentHistoryIndex : currentKey === songKey;
-    return <TrackRow key={key} track={track} songKey={songKey} index={index}
+    const row = <TrackRow key={key} track={track} songKey={songKey} index={index}
       current={current} playing={current && playing} liked={likedKeys.has(songKey)}
       showLike={Boolean(actions.like)} showAdd={Boolean(actions.add)} reorderable={reorderable}
-      canMoveUp={reorderable && index > 0} canMoveDown={reorderable && index < rows.length - 1}
       icons={icons} artUrl={artUrl} fallbackArt={fallbackArt} formatTime={formatTime} />;
+    return reorderable ? <SortableTrack key={key} id={key}>{row}</SortableTrack> : row;
   }
 
-  if (rows.length >= 100) {
-    return <VirtualList rows={rows} render={index => renderRow(rows[index], index)} onClick={activate} />;
-  }
-  return <div className="list" data-count={rows.length} onClick={activate}>{rows.map(renderRow)}</div>;
+  const list = rows.length >= 100
+    ? <VirtualList rows={rows} dragged={dragIndex} render={index => renderRow(rows[index], index)} onClick={activate} />
+    : <div className="list" data-count={rows.length} onClick={activate}>{rows.map(renderRow)}</div>;
+  if (!reorderable) return list;
+
+  return <DndContext sensors={sensors} collisionDetection={closestCenter}
+    onDragStart={({ active }) => setDragId(String(active.id))}
+    onDragCancel={() => setDragId(null)}
+    onDragEnd={({ active, over }) => {
+      setDragId(null);
+      const from = ids.indexOf(String(active.id));
+      const to = over ? ids.indexOf(String(over.id)) : -1;
+      if (from >= 0 && to >= 0 && from !== to) actions.editTrack?.(from, to - from);
+    }}>
+    <div onKeyDown={event => {
+      const button = (event.target as Element).closest('[data-play]');
+      if (!button || !event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      const index = Number(button.closest<HTMLElement>('[data-track-index]')?.dataset.trackIndex);
+      const offset = event.key === 'ArrowUp' ? -1 : 1;
+      if (rows[index + offset]) actions.editTrack?.(index, offset);
+    }}>
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>{list}</SortableContext>
+    </div>
+    {createPortal(<DragOverlay dropAnimation={matchMedia('(prefers-reduced-motion: reduce)').matches ? null :
+      { duration: 210, easing: 'cubic-bezier(.2,.8,.2,1)' }}>
+      {dragged && <div className="queue-drag-preview" aria-hidden="true">
+        <TrackArtwork url={artUrl(dragged)} fallback={fallbackArt} />
+        <span className="queue-copy"><strong>{dragged.title || 'Untitled'}</strong>
+          <small>{dragged.artist || dragged.author || 'Unknown artist'}</small></span>
+      </div>}
+    </DragOverlay>, document.body)}
+  </DndContext>;
 }

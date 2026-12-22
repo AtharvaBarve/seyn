@@ -1,4 +1,4 @@
-import { useRef, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { collectionIcon, EmptyState, TrackArtwork, TrackCollection } from './collection/TrackCollection';
 import type { Track, TrackPresentation } from './collection/TrackCollection';
 
@@ -21,7 +21,6 @@ export interface PlaylistsProps extends TrackPresentation {
     create: () => void;
     delete: () => void;
     editTrack: (index: number, offset: number) => void;
-    move: (id: string, index: number, offset: number, track: Track) => void;
     play: (index: number) => void;
     like: (index: number) => void;
     add: (index: number) => void;
@@ -31,7 +30,6 @@ export interface PlaylistsProps extends TrackPresentation {
 
 export function PlaylistsView({ subscribe, getSnapshot, actions, ...presentation }: PlaylistsProps) {
   const { playlists, selected, liked, currentKey, playing } = useSyncExternalStore(subscribe, getSnapshot);
-  const drag = useRef<{ id: string; index: number; track: Track } | null>(null);
   const { icons, artUrl, fallbackArt } = presentation;
   if (!selected) return (
     <section className="view">
@@ -58,32 +56,7 @@ export function PlaylistsView({ subscribe, getSnapshot, actions, ...presentation
   const songs = selected.songs;
   const count = songs?.length ?? 0;
   return (
-    <section className="view playlist-detail"
-      onDragStart={event => {
-        drag.current = null;
-        const index = Number((event.target as Element).closest<HTMLElement>('[data-track-index]')?.dataset.trackIndex);
-        const track = songs?.[index];
-        if (!track) return;
-        drag.current = { id: selected.id, index, track };
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('application/x-seyn-playlist-track', presentation.trackKey(track));
-      }}
-      onDragOver={event => {
-        if (!drag.current || !(event.target as Element).closest('[data-track-index]')) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'move';
-      }}
-      onDragEnd={() => { drag.current = null; }}
-      onDrop={event => {
-        const source = drag.current;
-        drag.current = null;
-        const row = (event.target as Element).closest<HTMLElement>('[data-track-index]');
-        if (!row || !source || source.id !== selected.id ||
-            event.dataTransfer.getData('application/x-seyn-playlist-track') !== presentation.trackKey(source.track)) return;
-        event.preventDefault();
-        const offset = Number(row.dataset.trackIndex) - source.index;
-        if (offset) actions.move(source.id, source.index, offset, source.track);
-      }}>
+    <section className="view playlist-detail">
       <div className="playlist-tools">
         <button className="round-action" data-playlist-back onClick={actions.back}>{collectionIcon(icons.down)} All playlists</button>
         <button className="round-action" data-delete-playlist onClick={actions.delete}>{collectionIcon(icons.trash)} Delete playlist</button>

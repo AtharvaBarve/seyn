@@ -1,5 +1,9 @@
-import { memo, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import type { DragEvent, KeyboardEvent, MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { closestCenter, DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS as dragCSS } from '@dnd-kit/utilities';
+import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { KeyboardEvent, MouseEvent } from 'react';
 import { collectionIcon, TrackArtwork } from './collection/TrackCollection';
 import type { Track, TrackPresentation } from './collection/TrackCollection';
 
@@ -35,7 +39,7 @@ const QueueRow = memo(function QueueRow({ entry, current = false, artUrl, fallba
   const title = track.title || 'track';
   const duration = durationSeconds(track);
   return (
-    <div className={current ? 'queue-row current' : 'queue-row'} data-queue-entry={entryId} draggable={!current}>
+    <div className={current ? 'queue-row current' : 'queue-row'} data-queue-entry={entryId}>
       <TrackArtwork url={artUrl(track)} fallback={fallbackArt} />
       <span className="queue-copy"><strong>{track.title || 'Untitled'}</strong><small>{track.artist || 'Unknown artist'}</small></span>
       <span className="queue-duration">{duration ? formatTime(duration) : '—'}</span>
@@ -48,12 +52,28 @@ const QueueRow = memo(function QueueRow({ entry, current = false, artUrl, fallba
   );
 });
 
-const dragType = 'application/x-seyn-queue-entry';
+const easing = 'cubic-bezier(.2,.8,.2,1)';
+
+function SortableRow({ entry, ...presentation }: QueuePresentation & { entry: QueueEntry }) {
+  const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({
+    id: entry.entryId, transition: { duration: 190, easing },
+  });
+  return <div ref={setNodeRef} className="queue-sortable" data-lifted={isDragging || undefined}
+    style={{ transform: dragCSS.Transform.toString(transform), transition }}
+    onPointerDown={event => {
+      if (!(event.target as Element).closest('button')) listeners?.onPointerDown?.(event);
+    }}>
+    <QueueRow entry={entry} {...presentation} />
+  </div>;
+}
 
 export function QueuePanel({ getSnapshot, subscribe, actions, ...presentation }: QueuePanelProps) {
   const { current, upcoming, label } = useSyncExternalStore(subscribe, getSnapshot);
   const container = useRef<HTMLDivElement>(null);
-  const dragSource = useRef<HTMLElement | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const active = upcoming.find(entry => entry.entryId === activeId);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const focusTarget = useRef<string | null>(null);
 
   useLayoutEffect(() => {
@@ -71,7 +91,7 @@ export function QueuePanel({ getSnapshot, subscribe, actions, ...presentation }:
 
   function reorderWithKeyboard(event: KeyboardEvent<HTMLDivElement>) {
     if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
-    const button = (event.target as Element).closest<HTMLButtonElement>('[draggable="true"] [data-play-queue]');
+    const button = (event.target as Element).closest<HTMLButtonElement>('.queue-sortable [data-play-queue]');
     const id = button?.dataset.playQueue;
     if (!id) return;
     event.preventDefault();
@@ -79,47 +99,38 @@ export function QueuePanel({ getSnapshot, subscribe, actions, ...presentation }:
     if (!actions.moveRelative(id, event.key === 'ArrowUp' ? -1 : 1)) focusTarget.current = null;
   }
 
-  function clearDrag() {
-    dragSource.current?.classList.remove('dragging');
-    dragSource.current = null;
-  }
-
-  function beginDrag(event: DragEvent<HTMLDivElement>) {
-    clearDrag();
-    const row = (event.target as Element).closest<HTMLElement>('[draggable="true"][data-queue-entry]');
-    if (!row?.dataset.queueEntry) return;
-    dragSource.current = row;
-    row.classList.add('dragging');
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData(dragType, row.dataset.queueEntry);
-  }
-
-  function allowDrop(event: DragEvent<HTMLDivElement>) {
-    if (!dragSource.current || !(event.target as Element).closest('[draggable="true"][data-queue-entry]')) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-  }
-
-  function drop(event: DragEvent<HTMLDivElement>) {
-    const source = dragSource.current?.dataset.queueEntry;
-    const target = (event.target as Element).closest<HTMLElement>('[draggable="true"][data-queue-entry]')?.dataset.queueEntry;
-    clearDrag();
-    if (!source || !target || event.dataTransfer.getData(dragType) !== source) return;
-    event.preventDefault();
-    actions.move(source, target);
-  }
-
   return (
-    <div className="queue" ref={container} onClick={playOrRemove} onKeyDown={reorderWithKeyboard}
-      onDragStart={beginDrag} onDragEnd={clearDrag} onDragOver={allowDrop} onDrop={drop}>
+    <DndContext sensors={sensors} collisionDetection={closestCenter}
+      onDragStart={({ active }) => setActiveId(String(active.id))}
+      onDragCancel={() => setActiveId(null)}
+      onDragEnd={({ active, over, activatorEvent, delta }) => {
+        setActiveId(null);
+        const bounds = container.current?.getBoundingClientRect();
+        if (bounds && activatorEvent instanceof PointerEvent) {
+          const x = activatorEvent.clientX + delta.x;
+          if (x < bounds.left || x > bounds.right) return;
+        }
+        if (over && active.id !== over.id) actions.move(String(active.id), String(over.id));
+      }}>
+    <div className="queue" ref={container} onClick={playOrRemove} onKeyDown={reorderWithKeyboard}>
       {current && <><div className="queue-section-label">{label}</div><QueueRow {...presentation} entry={current} current /></>}
       <div className="queue-heading">
         <span>Up next · {upcoming.length}</span>
         <span><button data-add-queue onClick={actions.add}>+ Add</button>{' '}<button data-clear-queue onClick={actions.clear}>Clear</button></span>
       </div>
       {upcoming.length
-        ? upcoming.map((entry) => <QueueRow key={entry.entryId} entry={entry} {...presentation} />)
+        ? <SortableContext items={upcoming.map(entry => entry.entryId)} strategy={verticalListSortingStrategy}>
+            {upcoming.map(entry => <SortableRow key={entry.entryId} entry={entry} {...presentation} />)}
+          </SortableContext>
         : <div className="queue-empty"><strong>Nothing queued</strong><span>Add tracks from search or your library.</span></div>}
     </div>
+    {createPortal(<DragOverlay dropAnimation={reducedMotion ? null : { duration: 210, easing }}>
+      {active && <div className="queue-drag-preview" aria-hidden="true">
+        <TrackArtwork url={presentation.artUrl(active.track)} fallback={presentation.fallbackArt} />
+        <span className="queue-copy"><strong>{active.track.title || 'Untitled'}</strong>
+          <small>{active.track.artist || 'Unknown artist'}</small></span>
+      </div>}
+    </DragOverlay>, document.body)}
+    </DndContext>
   );
 }

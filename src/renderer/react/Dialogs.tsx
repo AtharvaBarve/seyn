@@ -3,6 +3,7 @@ import type { Track } from './collection/TrackCollection';
 
 export type Dialog =
   | { kind: 'queue'; tracks: Track[]; choose: (index: number, next: boolean) => void }
+  | { kind: 'clear-history'; confirm: () => Promise<void> }
   | { kind: 'delete'; name: string; remove: () => boolean }
   | { kind: 'playlist'; adding: boolean; choices: { id: string; name: string; added: boolean }[];
       pick: (id: string) => boolean; create: (name: string) => boolean };
@@ -12,7 +13,7 @@ export function DialogView({ dialog, dismiss }: { dialog: Dialog; dismiss: () =>
   useLayoutEffect(() => {
     const node = ref.current!;
     node.showModal();
-    if (dialog.kind === 'delete') node.querySelector<HTMLButtonElement>('[data-playlist-cancel]')?.focus();
+    if (dialog.kind === 'delete' || dialog.kind === 'clear-history') node.querySelector<HTMLButtonElement>('[data-playlist-cancel]')?.focus();
     return () => node.close();
   }, [dialog]);
   if (dialog.kind === 'queue') return (
@@ -31,7 +32,11 @@ export function DialogView({ dialog, dismiss }: { dialog: Dialog; dismiss: () =>
   return (
     <dialog ref={ref} id="playlistDialog" aria-labelledby="playlistHeading" onCancel={dismiss}
       onKeyDown={event => event.stopPropagation()}>
-      {dialog.kind === 'delete' ? <>
+      {dialog.kind === 'clear-history' ? <>
+        <h2 id="playlistHeading">Clear listening history?</h2>
+        <p>This removes all listening history and resets every song’s play count. Your likes and playlists are kept.</p>
+        <button data-confirm-clear-history onClick={() => { dismiss(); void dialog.confirm(); }}>Clear history</button>
+      </> : dialog.kind === 'delete' ? <>
         <h2 id="playlistHeading">Delete “{dialog.name}”?</h2>
         <p>Your music files will stay on disk.</p>
         <button data-confirm-delete onClick={() => dialog.remove() && dismiss()}>Delete playlist</button>

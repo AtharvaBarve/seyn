@@ -39,24 +39,12 @@ app.once('browser-window-created', (_, win) => {
   web.once('did-finish-load', async () => {
     try {
       await until('!!document.querySelector("h1")')
-      await until(`(() => {
-        const canvases = document.querySelectorAll('.starfield canvas')
-        const canvas = canvases[0]
-        if (canvases.length !== 1 || canvas.width <= 1 || canvas.height <= 1) return false
-        const field = canvas.getBoundingClientRect()
-        return ['.sidebar', '.workspace', '.player-bar'].every(selector => {
-          const region = document.querySelector(selector).getBoundingClientRect()
-          return field.left <= region.left && field.right >= region.right &&
-            field.top <= region.top && field.bottom >= region.bottom
-        })
-      })()`)
-      await js('window.startupStarfield = document.querySelector(".starfield canvas")')
       log('startup', process.uptime())
       await shot('home')
       for (const name of ['search', 'library', 'playlists', 'likes', 'history', 'settings']) {
         await route(name)
         await until(`!!document.querySelector('.nav-item.active[data-route="${name}"]')`)
-        assert.ok(await js('document.querySelector(".starfield canvas") === window.startupStarfield'))
+        assert.ok(await js('!document.querySelector(".starfield canvas")'))
       }
       await until('!!document.querySelector("#themeSelect")')
       for (const mode of ['light','oled','dark']) {
@@ -108,7 +96,7 @@ app.once('browser-window-created', (_, win) => {
       }
       await route('playlists')
       await click('[data-open-playlist]')
-      await click('[data-playlist-down="0"]')
+      await require('./playlist-sort.cjs')(web).keyboard(0, 1)
       await shot('mix')
       assert.ok(await js(`!document.querySelector('.workspace').inert &&
         (contextPanel.inert || document.querySelector('.playlist-actions').getBoundingClientRect().right <=

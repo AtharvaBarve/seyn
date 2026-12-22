@@ -3,6 +3,7 @@ import type { KeyboardEvent, MouseEventHandler, ReactNode } from 'react';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 
 interface Props {
+  dragged: number;
   rows: readonly { key: string }[];
   render: (index: number) => ReactNode;
   onClick: MouseEventHandler<HTMLDivElement>;
@@ -12,13 +13,11 @@ function indexOf(target: EventTarget) {
   return Number((target as Element).closest<HTMLElement>('[data-index]')?.dataset.index);
 }
 
-export function VirtualList({ rows, render, onClick }: Props) {
+export function VirtualList({ rows, render, onClick, dragged }: Props) {
   const list = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   const [focused, setFocused] = useState(-1);
-  const [dragged, setDragged] = useState(-1);
   const pending = useRef<{ index: number; column: number } | null>(null);
-  const velocity = useRef(0);
   const viewport = () => list.current?.closest<HTMLElement>('.view-root') ?? null;
 
   useLayoutEffect(() => {
@@ -32,7 +31,7 @@ export function VirtualList({ rows, render, onClick }: Props) {
     return () => observer.disconnect();
   }, []);
 
-  // Chromium cancels a native drag if its source unmounts. Keep focus alive for the same reason.
+  // Keep the drag source and keyboard focus mounted during long-distance scrolling.
   const rangeExtractor = useCallback((range: Range) => {
     const indices = defaultRangeExtractor(range);
     for (const index of [focused, dragged]) {
@@ -93,32 +92,9 @@ export function VirtualList({ rows, render, onClick }: Props) {
     virtual.scrollToIndex(target, { align: 'auto' });
   }
 
-  useLayoutEffect(() => {
-    if (dragged < 0) return;
-    const root = viewport()!;
-    let frame: number;
-    const scroll = () => {
-      if (velocity.current) root.scrollTop += velocity.current;
-      frame = requestAnimationFrame(scroll);
-    };
-    frame = requestAnimationFrame(scroll);
-    return () => { cancelAnimationFrame(frame); velocity.current = 0; };
-  }, [dragged]);
-
-  function finishDrag() { setDragged(-1); }
-
   return <div ref={list} className="list virtual-list" role="list" data-count={rows.length}
     style={{ height: virtual.getTotalSize() }} onClick={onClick} onKeyDown={moveFocus}
-    onFocus={e => setFocused(indexOf(e.target))} onBlur={() => setFocused(-1)}
-    onDragStart={e => setDragged(indexOf(e.target))} onDragEnd={finishDrag} onDrop={finishDrag}
-    onDragOver={e => {
-      if (dragged < 0) return;
-      const rect = viewport()!.getBoundingClientRect();
-      velocity.current = e.clientY < rect.top + 45 ? -12 : e.clientY > rect.bottom - 45 ? 12 : 0;
-    }}
-    onDragLeave={e => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) velocity.current = 0;
-    }}>
+    onFocus={e => setFocused(indexOf(e.target))} onBlur={() => setFocused(-1)}>
     {items.map(item => (
       <div key={item.key} ref={virtual.measureElement} data-index={item.index} role="listitem"
         aria-posinset={item.index + 1} aria-setsize={rows.length}

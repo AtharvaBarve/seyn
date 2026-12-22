@@ -21,9 +21,16 @@ fs.mkdirSync(output, { recursive: true });
 
 let folderChoice = { canceled: true, filePaths: [] };
 dialog.showOpenDialog = async () => folderChoice;
+let failNextSave = false;
 let metadataCalls = 0;
 const handle = ipcMain.handle.bind(ipcMain);
-ipcMain.handle = (channel, listener) => handle(channel, channel === 'search-youtube' ? () => {
+ipcMain.handle = (channel, listener) => handle(channel, channel === 'set-settings' ? (...args) => {
+  if (failNextSave) {
+    failNextSave = false;
+    throw new Error('Simulated profile write failure');
+  }
+  return listener(...args);
+} : channel === 'search-youtube' ? () => {
   metadataCalls++;
   return { ok: true, value: [] };
 } : listener);
@@ -99,6 +106,7 @@ app.once('browser-window-created', (_, win) => {
       assert.ok(entries.every(value => value >= 0));
       const memory = app.getAppMetrics().filter(process => ['Browser', 'Tab', 'GPU'].includes(process.type))
         .map(({ type, memory }) => ({ type, rssMiB: +(memory.workingSetSize / 1024).toFixed(1) }));
+      assert.equal(await js("getComputedStyle(themeSelect, '::picker(select)').appearance"), 'base-select');
       await shot('dark');
       for (const mode of ['oled', 'light']) {
         await js(`themeSelect.value = '${mode}'; themeSelect.dispatchEvent(new Event('change', { bubbles: true }))`);
@@ -121,8 +129,28 @@ app.once('browser-window-created', (_, win) => {
       await until(() => saved().volume === 0.18, 'Volume was not persisted');
       assert.equal(await js('player.volume'), 0.18);
       assert.equal(await js('settingsVolume.style.getPropertyValue("--progress")'), '18%');
+      const beforeRemove = saved();
+      await js("historySong.value = 'old'; historySong.dispatchEvent(new Event('change', { bubbles: true }))");
+      assert.equal(await js("historySong.querySelector('selectedcontent strong').textContent"), 'Old track');
+      assert.ok(await js("historySong.querySelector('selectedcontent img').src"));
+      await click('[data-remove-history-song]');
+      await until(() => !saved().history.some(track => track.id === 'old'), 'Song removal was not persisted');
+      assert.deepEqual(saved().history, beforeRemove.history.filter(track => track.id !== 'old'));
+      for (const field of ['liked', 'likedSongs', 'playCounts', 'playlists']) assert.deepEqual(saved()[field], beforeRemove[field]);
       const beforeClear = saved();
       await click('[data-clear-history]');
+      await click('[data-playlist-cancel]');
+      assert.deepEqual(saved().history, beforeClear.history);
+      assert.deepEqual(saved().playCounts, beforeClear.playCounts);
+      await click('[data-clear-history]');
+      failNextSave = true;
+      await click('[data-confirm-clear-history]');
+      await until(() => js('!!document.querySelector(".storage-notice [role=alert]")'), 'Missing save failure notice');
+      assert.deepEqual(await js('state.history'), beforeClear.history);
+      assert.deepEqual(saved().playCounts, beforeClear.playCounts);
+      await click('.storage-notice button');
+      await click('[data-clear-history]');
+      await click('[data-confirm-clear-history]');
       await until(() => saved().history.length === 0, 'History was not cleared');
       assert.deepEqual(saved().playCounts, {});
       assert.deepEqual(await js('[state.history, state.playCounts]'), [[], {}]);

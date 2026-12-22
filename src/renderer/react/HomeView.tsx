@@ -56,12 +56,17 @@ export function HomeView({ getSnapshot, subscribe, greeting, actions, ...present
   const { continueListening, hasLocalSongs, recommendationKind, ...collection } = useSyncExternalStore(subscribe, getSnapshot);
   const { tracks } = collection;
   const { icons, trackKey, artUrl, fallbackArt } = presentation;
+  const cover = continueListening.map(track => artUrl(track, { card: true })).find(url => url && url !== fallbackArt);
   const shelfTitle = recommendationKind === 'personalized' ? 'Made for you'
     : recommendationKind === 'discovery' ? 'Discover' : 'From your library';
 
   return (
     <section className="view home-view">
-      <h1 className="home-greeting">{greeting}</h1>
+      <header className="home-masthead">
+        {cover && <img key={cover} className="home-cover" src={cover} alt="" decoding="async"
+          onError={event => { event.currentTarget.hidden = true; }} />}
+        <h1 className="home-greeting">{greeting}</h1>
+      </header>
       {continueListening.length ? (
         <section className="content-section">
           <SectionHeading title="Continue listening" route="history" label="See history" navigate={actions.navigate} />

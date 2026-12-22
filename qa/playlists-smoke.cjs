@@ -30,8 +30,11 @@ ipcMain.handle = (channel, listener) => handle(channel, channel !== 'search-yout
 
 app.once('browser-window-created', (_, win) => {
   const web = win.webContents;
+  const sort = require('./playlist-sort.cjs')(web);
   web.setBackgroundThrottling(false);
-  const js = expression => web.executeJavaScript(expression, true);
+  const js = expression => web.executeJavaScript(expression, true).catch(error => {
+    throw new Error(`Renderer evaluation failed: ${expression}`, { cause: error });
+  });
   const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const route = name => click(`.nav-item[data-route="${name}"]`);
   const open = id => click(`[data-open-playlist="${id}"]`);
@@ -122,9 +125,11 @@ app.once('browser-window-created', (_, win) => {
         const rss = app.getAppMetrics().find(({ type }) => type === 'Tab').memory.workingSetSize / 1024;
         const data = { size, firstMs, subsequentMs, rendererMiB: Number(rss.toFixed(1)) };
         if (size) {
-          data.reorderMs = await measure('[data-playlist-down="0"]', 'document.querySelector(".track-row")?.dataset.songKey === "beta"');
+          const start = performance.now();
+          await sort.keyboard(0, 1);
           await until(() => disk().playlists.find(p => p.id === `list-${size}`).songs[0].id === 'beta', 'Order was not saved');
-          await until(() => js(`document.activeElement.matches('[data-playlist-down="1"]')`), 'Focus did not follow reordered track');
+          await until(() => js(`document.activeElement.matches('[data-track-index="1"] [data-play]')`), 'Focus did not follow reordered track');
+          data.reorderMs = performance.now() - start;
           data.removeMs = await measure('[data-playlist-remove="0"]', `Number(document.querySelector(".playlist-detail .list")?.dataset.count) === ${size - 1}`);
           await until(() => disk().playlists.find(p => p.id === `list-${size}`).songs.length === size - 1, 'Removal was not saved');
         }
@@ -172,22 +177,24 @@ app.once('browser-window-created', (_, win) => {
       await element('.playlist-detail .track-row');
       assert.equal(await js('document.querySelectorAll(".playlist-detail .track-row").length'), 2);
       const initialOrder = await js('[...document.querySelectorAll(".track-row")].map(row => row.dataset.songKey)');
-      await js(`const [from, to] = document.querySelectorAll(".playlist-detail .track-row");
-        const transfer = new DataTransfer();
-        from.dispatchEvent(new DragEvent("dragstart", {bubbles:true, dataTransfer:transfer}));
-        to.dispatchEvent(new DragEvent("dragover", {bubbles:true, cancelable:true, dataTransfer:transfer}));
-        to.dispatchEvent(new DragEvent("drop", {bubbles:true, cancelable:true, dataTransfer:transfer}));`);
+      const target = await sort.point(1);
+      await sort.lift(0);
+      await element('.queue-drag-preview');
+      await settledPaint();
+      await sort.mouse('mouseMoved', target, { buttons: 1 });
+      await until(() => js("new DOMMatrix(getComputedStyle(document.querySelectorAll('.playlist-sortable')[1]).transform.replace('none', '')).m42 < -20"), 'No live reorder');
+      await sort.release(target);
+      await until(() => js('!document.querySelector(".queue-drag-preview")'), 'Drop animation did not finish');
+      await wait(60); // Let the pointer sensor release its click suppression.
+
       await until(() => disk().playlists.find(p => p.id === id).songs[0].id === initialOrder[1], 'Drag reorder was not persisted');
       await until(() => js(`document.querySelector('.playlist-detail .track-row')?.dataset.songKey === ${JSON.stringify(initialOrder[1])}`),
         'Dragged row did not move');
       win.focus();
       web.focus();
-      await js(`document.querySelector('[data-playlist-down="0"]').focus()`);
-      assert.equal(await js(`document.activeElement.matches('[data-playlist-down="0"]')`), true);
-      await web.debugger.sendCommand('Input.dispatchKeyEvent', {type:'rawKeyDown', key:' ', code:'Space', windowsVirtualKeyCode:32});
-      await web.debugger.sendCommand('Input.dispatchKeyEvent', {type:'keyUp', key:' ', code:'Space', windowsVirtualKeyCode:32});
+      await sort.keyboard(0, 1);
       await until(() => disk().playlists.find(p => p.id === id).songs[0].id === initialOrder[0], 'Keyboard reorder was not persisted');
-    await click('.playlist-detail [data-like]');
+      await click('.playlist-detail [data-like]');
       await element('.playlist-detail [data-like].liked');
       const calls = metadata;
       await click('.playlist-detail [data-play]');
@@ -255,7 +262,7 @@ app.once('browser-window-created', (_, win) => {
       await js(`const control = document.querySelector('[data-open-playlist="list-100"]');
         control.click();`);
       await until(() => js('document.querySelectorAll("#reactView .track-row").length === 99'), 'Saved collection was not shown');
-      await js(`document.querySelector('[data-playlist-down="0"]').click()`);
+      await sort.keyboard(0, 1);
       await until(() => disk().playlists.find(p => p.id === 'list-100').songs[0].id === 'track-0', 'Persistent reorder was not saved');
       await click('[data-playlist-back]');
       await element('.playlist-list');

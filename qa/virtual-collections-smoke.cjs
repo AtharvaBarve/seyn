@@ -21,6 +21,7 @@ ipcMain.handle = (name, handler) => handle(name, name === 'search-youtube' ? () 
 
 app.once('browser-window-created', (_, win) => {
   const web = win.webContents;
+  const sort = require('./playlist-sort.cjs')(web);
   const js = expr => web.executeJavaScript(expr, true);
   const click = selector => js(`document.querySelector('${selector}').click()`);
   const when = async expr => {
@@ -98,8 +99,8 @@ app.once('browser-window-created', (_, win) => {
       await when('document.activeElement.dataset.play === "song-4999"');
       await key('Tab', ['shift']);
       await when('document.activeElement.dataset.playlistRemove === "4998"');
-      await click('[data-playlist-up="4998"]');
-      await when('document.activeElement.dataset.playlistUp === "4997"');
+      await sort.keyboard(4998, -1);
+      await when('document.activeElement.closest("[data-track-index]").dataset.trackIndex === "4997"');
       await click('[data-playlist-remove="4997"]');
       await when('document.activeElement.dataset.playlistRemove === "4997"');
       await click('[data-like="song-4999"]');
@@ -115,18 +116,20 @@ app.once('browser-window-created', (_, win) => {
       await js('document.querySelector(".track-row.current .track-copy").focus()');
       await key('Home');
       await when('document.activeElement.dataset.play === "song-0"');
-      await js(`window.transfer = new DataTransfer();
-        window.dragSource = document.querySelector('.track-row');
-        dragSource.dispatchEvent(new DragEvent('dragstart', { bubbles:true, dataTransfer:transfer }));
-        document.querySelectorAll('.track-row')[4].dispatchEvent(new DragEvent('dragover', {
-          bubbles:true, cancelable:true, dataTransfer:transfer, clientY:viewRoot.getBoundingClientRect().bottom - 8
-        }));`);
+      await js("window.dragSource = document.querySelector('.track-row')");
+      await sort.lift(0);
+      await when('!!document.querySelector(".queue-drag-preview")');
+      await sort.mouse('mouseMoved', await js('({x: viewRoot.getBoundingClientRect().x+100, y:viewRoot.getBoundingClientRect().bottom-8})'), { buttons:1 });
       await when('viewRoot.scrollTop > 150');
       await js('viewRoot.scrollTop = 61000');
       await when(`!!document.querySelector('[data-track-index="1000"]')`);
       assert.equal(await js('dragSource.isConnected'), true);
-      await js(`document.querySelector('[data-track-index="1000"]').dispatchEvent(new DragEvent('drop',
-        { bubbles:true, cancelable:true, dataTransfer:transfer }));`);
+      await js(`document.querySelector('[data-track-index="1000"]').scrollIntoView({ block:'center' })`);
+      await wait(120);
+      const target = await sort.point(1000);
+      await sort.mouse('mouseMoved', target, { buttons:1 });
+      await wait(120);
+      await sort.release(target);
       await when('selectedPlaylist().songs[1000].id === "song-0"');
       await wait(250);
       assert.equal(require('./read-profile.cjs')(profile).playlists.at(-1).songs[1000].id, 'song-0');

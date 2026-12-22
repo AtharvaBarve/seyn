@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { createElement, useSyncExternalStore } from 'react';
 import { bindTrackActions, EmptyState, TrackCollection } from './collection/TrackCollection';
 import type { TrackCollectionSnapshot, TrackKeyActions, TrackPresentation } from './collection/TrackCollection';
 
@@ -39,7 +39,8 @@ export function TrackCollectionView({ route, subscribe, getSnapshot, actions, ..
         {route === 'history' && count > 0 && (
           <label className="history-sort">
             Sort by
-            <select value={historySort} onChange={(event) => actions.sortHistory(event.currentTarget.value as HistorySort)}>
+            <select className="setting-select" value={historySort} onChange={(event) => actions.sortHistory(event.currentTarget.value as HistorySort)}>
+              <button type="button">{createElement('selectedcontent')}</button>
               <option value="first-played">Recently added</option>
               <option value="title">Song title (A–Z)</option>
             </select>

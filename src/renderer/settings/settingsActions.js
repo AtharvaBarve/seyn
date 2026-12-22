@@ -3,11 +3,7 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.SeynSettings = api;
 }(typeof window !== 'undefined' ? window : globalThis, () => {
-  function createSettingsActions({ state, api, publish, applyTheme, setVolume }) {
-    function persist(patch) {
-      void api.setSettings(patch).catch((error) => console.warn('[settings] save failed', error));
-    }
-
+  function createSettingsActions({ state, api, trackKey, publish, applyTheme, setVolume, persist }) {
     function setAutoReplay(autoReplay) {
       state.queue.setRepeat(autoReplay ? 'one' : 'off');
       publish({ autoReplay });
@@ -40,6 +36,7 @@
           publish({ songs, musicFolder });
         } catch (error) {
           console.warn('[settings] could not change music folder', error);
+          publish({ storageError: 'Couldn’t open the selected music folder. Check access to the folder and try again.' });
         }
       },
       async clearCache() {
@@ -47,10 +44,20 @@
         const files = await api.getCacheFiles();
         publish({ cacheInfo: `${files.length} cached files` });
       },
+      async removeHistorySong(key) {
+        const previous = state.history;
+        const history = previous.filter(song => trackKey(song) !== key);
+        if (history.length === previous.length) return false;
+        publish({ history });
+        if (await persist({ history })) return true;
+        if (state.history === history) publish({ history: previous });
+        return false;
+      },
       clearHistory() {
         const cleared = { history: [], playCounts: {} };
-        publish(cleared);
-        persist(cleared);
+        publish({ dialog: { kind: 'clear-history', async confirm() {
+          if (await persist(cleared)) publish(cleared);
+        } } });
       },
     };
   }

@@ -35,7 +35,7 @@ type Route = Destination | 'now';
 type Panel = 'queue' | 'lyrics';
 type Shell = {
   currentView: Route; previousView: Destination; likeCount: number; panelOpen: boolean;
-  panel: Panel; compact: boolean; query: string; dialog: Dialog | null;
+  storageError?: string; panel: Panel; compact: boolean; query: string; dialog: Dialog | null;
 };
 type WindowBridge = {
   state: () => Promise<boolean>;
@@ -63,6 +63,7 @@ interface UI {
   dismiss: () => void;
   searchInput: (query: string) => void;
   submit: () => void;
+  dismissStorageError: () => void;
   routeReady: () => void;
 }
 
@@ -126,8 +127,12 @@ function App({ ui }: { ui: UI }) {
   const region = (name: Route | Panel | 'player') =>
     <Boundary key={name} label={name}><Region ui={ui} name={name} /></Boundary>;
   return <>
+    {shell.storageError && <div className="storage-notice">
+      <span role="alert">{shell.storageError}</span>
+      <button onClick={ui.dismissStorageError}>Dismiss</button>
+    </div>}
     {ui.bridge && <WindowControls bridge={ui.bridge} />}
-    <Starfield />
+    {currentView === 'now' && <Starfield />}
     <div className={panelOpen ? 'app-shell' : 'app-shell panel-collapsed'}>
       <aside className="sidebar" aria-label="Primary navigation">
         <div className="brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span><span>Seyn</span></div>
