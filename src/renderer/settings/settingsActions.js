@@ -3,7 +3,7 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.SeynSettings = api;
 }(typeof window !== 'undefined' ? window : globalThis, () => {
-  function createSettingsActions({ state, api, trackKey, publish, applyTheme, applyAppearanceStyle, setVolume, persist }) {
+  function createSettingsActions({ state, api, trackKey, publish, applyTheme, applyAppearanceStyle, setVolume, persist, browseFolder }) {
     function setAutoReplay(autoReplay) {
       state.queue.setRepeat(autoReplay ? 'one' : 'off');
       publish({ autoReplay });
@@ -35,17 +35,7 @@
         publish({ syncLyrics });
         persist({ syncLyrics });
       },
-      async browseFolder() {
-        try {
-          const songs = await api.browseMusicFolder();
-          if (songs == null) return;
-          const { musicFolder } = await api.getSettings();
-          publish({ songs, musicFolder });
-        } catch (error) {
-          console.warn('[settings] could not change music folder', error);
-          publish({ storageError: 'Couldn’t open the selected music folder. Check access to the folder and try again.' });
-        }
-      },
+      browseFolder,
       async clearCache() {
         await api.clearCache([state.currentSong?.videoId].filter(Boolean));
         const files = await api.getCacheFiles();

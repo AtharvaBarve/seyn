@@ -1,12 +1,13 @@
 import { defineConfig } from 'vite';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   define: {
     'process.env.NODE_ENV': JSON.stringify('production'),
   },
   publicDir: false,
   build: {
     target: 'chrome148',
+    sourcemap: mode === 'debug',
     outDir: 'renderer-build',
     license: { fileName: 'THIRD-PARTY-LICENSES.md' },
     lib: {
@@ -16,4 +17,4 @@ export default defineConfig({
       fileName: () => 'react-views.js',
     },
   },
-});
+}));

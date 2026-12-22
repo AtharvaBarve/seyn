@@ -100,7 +100,7 @@ export function SettingsView({ subscribe, getSnapshot, trackKey, artUrl, fallbac
 
         <h2 className="settings-group-title">Application information</h2>
         <div className="setting-row settings-about">
-          <span><strong>Seyn</strong><small>Desktop music player · version 1.1.0</small></span>
+          <span><strong>Seyn</strong><small>Desktop music player · version 2.0.0</small></span>
         </div>
       </div>
     </section>

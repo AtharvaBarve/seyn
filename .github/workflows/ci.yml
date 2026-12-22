@@ -22,3 +22,5 @@ jobs:
       - run: npm run check
       - run: npm run typecheck
       - run: npm run build:renderer
+      - run: npm run build:renderer:debug
+      - run: xvfb-run -a ./node_modules/.bin/electron --no-sandbox qa/startup-recovery-smoke.cjs

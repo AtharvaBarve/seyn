@@ -68,7 +68,7 @@ The AppImage passed with the custom title bar, including its maximize toggle. Th
 
 | Area | Files |
 |---|---|
-| Shell and styling | `index.html`, `renderer.js`, `style.css` |
+| Shell and styling | `index.html`, `renderer.js`, `src/renderer/styles/style.css` |
 | State and Settings actions | `src/renderer/state/store.js`, `src/renderer/settings/settingsActions.js` |
 | React Settings | `src/renderer/react/entry.tsx`, `src/renderer/react/SettingsView.tsx`, `src/renderer/react/contracts.ts` |
 | Build, dependencies, and CI | `vite.config.mts`, `tsconfig.renderer.json`, `package.json`, `package-lock.json`, `.gitignore`, `.github/workflows/ci.yml` |

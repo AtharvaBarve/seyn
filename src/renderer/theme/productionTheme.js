@@ -1,5 +1,5 @@
-import { createColourEngine, FALLBACK_PALETTE } from '../../../prototype/scripts/colourEngine.js';
-import { createThemeController } from '../../../prototype/scripts/themeController.js';
+import { createColourEngine, FALLBACK_PALETTE } from './colourEngine.js';
+import { createThemeController } from './themeController.js';
 
 export function createProductionThemeController(document) {
   const engine = createColourEngine({ maxEntries: 64 });

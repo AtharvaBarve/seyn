@@ -26,7 +26,7 @@ The result should feel like a native music workspace, not a generic dashboard, w
 ### Existing structure
 
 - `index.html` contains the application shell, sidebar navigation, top search bar, view containers, detail panel, bottom playback bar and playlist picker dialog.
-- `style.css` contains the complete visual system. It currently has an initial token block followed by a later reference-inspired override block; the redesign should consolidate these into one authoritative token layer.
+- `src/renderer/styles/style.css` contains the complete visual system. It currently has an initial token block followed by a later reference-inspired override block; the redesign should consolidate these into one authoritative token layer.
 - `renderer.js` owns global UI state, rendering, DOM lookup, event binding, navigation, playlists, lyrics, recommendations and playback orchestration.
 - `preload.js` exposes a narrow Electron capability bridge for settings, library, metadata, cache, playback resolution and cancellation.
 - `src/renderer/state/store.js` exists as a future state boundary but is not currently the owner of the active renderer state.

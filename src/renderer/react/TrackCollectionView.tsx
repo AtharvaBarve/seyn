@@ -8,8 +8,9 @@ type HistorySort = 'first-played' | 'title';
 export interface TrackCollectionViewProps extends TrackPresentation {
   route: CollectionRoute;
   subscribe: (listener: () => void) => () => void;
-  getSnapshot: () => TrackCollectionSnapshot & { historySort?: HistorySort };
+  getSnapshot: () => TrackCollectionSnapshot & { historySort?: HistorySort; libraryStatus?: 'loading' | 'ready' | 'error' };
   actions: TrackKeyActions & {
+    retryLibrary: () => Promise<void>;
     browseFolder: () => Promise<void>;
     sortHistory: (sort: HistorySort) => void;
   };
@@ -23,12 +24,12 @@ const headings = {
 
 export function TrackCollectionView({ route, subscribe, getSnapshot, actions, ...presentation }: TrackCollectionViewProps) {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot);
-  const { tracks, historySort } = snapshot;
+  const { tracks, historySort, libraryStatus } = snapshot;
   const { title, empty } = headings[route];
   const count = tracks.length;
   const library = route === 'library';
   const subtitle = library
-    ? (count ? `${count} local songs` : 'Choose a music folder')
+    ? (libraryStatus === 'loading' ? 'Loading library…' : libraryStatus === 'error' ? 'Library unavailable' : count ? `${count} local songs` : 'Choose a music folder')
     : `${count} ${count === 1 ? 'track' : 'tracks'}`;
   const description = library ? 'Choose a folder to add local music.' : 'Your saved music will appear here.';
 
@@ -47,7 +48,16 @@ export function TrackCollectionView({ route, subscribe, getSnapshot, actions, ..
           </label>
         )}
       </div>
-      {count ? (
+      {library && libraryStatus === 'loading' ? (
+        <div className="loading" role="status">Loading library…</div>
+      ) : library && libraryStatus === 'error' ? (
+        <div className="error-state" role="alert"><div>
+          <strong>Could not load your library</strong>
+          <p>Check that your music folder is accessible and try again.</p>
+          <button className="retry-button" data-retry-library onClick={actions.retryLibrary}>Try again</button>
+          <button className="round-action" data-browse-folder onClick={actions.browseFolder}>Choose music folder</button>
+        </div></div>
+      ) : count ? (
         <TrackCollection {...snapshot} {...presentation} history={route === 'history'}
           actions={bindTrackActions(tracks, presentation.trackKey, actions)} />
       ) : (

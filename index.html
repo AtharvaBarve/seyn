@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https: file:; media-src 'self' https: file:; style-src 'self'; script-src 'self'; connect-src https:">
   <title>Seyn</title>
-  <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="playlist.css">
-  <link rel="stylesheet" href="window-layout.css">
-  <link rel="stylesheet" href="calendar-preview.css">
+  <link rel="stylesheet" href="src/renderer/styles/style.css">
+  <link rel="stylesheet" href="src/renderer/styles/playlist.css">
+  <link rel="stylesheet" href="src/renderer/styles/window-layout.css">
+  <link rel="stylesheet" href="src/renderer/styles/calendar-preview.css">
   <link rel="stylesheet" href="renderer-build/seyn-desktop.css">
 </head>
 <body>
@@ -19,6 +19,15 @@
   <script src="src/renderer/metadata/recommendations.js"></script>
   <script defer src="renderer-build/react-views.js"></script>
   <script src="src/shared/playbackPolicy.js"></script><script src="src/renderer/state/store.js"></script><script src="src/renderer/queue/queueModel.js"></script><script src="src/renderer/metadata/metadataController.js"></script><script src="src/renderer/playback/playbackController.js"></script>
+  <script src="src/renderer/history/historyController.js"></script>
+  <script src="src/renderer/lyrics/lyricsController.js"></script>
+  <script src="src/renderer/metadata/recommendationController.js"></script>
+  <script src="src/renderer/search/searchController.js"></script>
+  <script src="src/renderer/navigation/navigationController.js"></script>
+  <script src="src/renderer/library/libraryController.js"></script>
+  <script src="src/renderer/state/viewSnapshots.js"></script>
+  <script src="src/renderer/presentation/trackPresentation.js"></script>
+  <script src="src/renderer/playback/playbackProgress.js"></script>
   <script defer src="renderer.js"></script>
 </body>
 </html>

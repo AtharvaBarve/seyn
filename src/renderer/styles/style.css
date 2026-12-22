@@ -1,29 +1,29 @@
-@import url("prototype/styles/app.css");
+@import url("base.css");
 
 body { user-select: none; }
 input, textarea, [contenteditable]:not([contenteditable="false"]) { user-select: text; }
 
 @font-face {
   font-family: "Seyn Plex Sans";
-  src: url("runtime-assets/fonts/IBMPlexSans-Regular.ttf") format("truetype");
+  src: url("../../../runtime-assets/fonts/IBMPlexSans-Regular.ttf") format("truetype");
   font-weight: 400;
   font-display: swap;
 }
 @font-face {
   font-family: "Seyn Plex Sans";
-  src: url("runtime-assets/fonts/IBMPlexSans-SemiBold.ttf") format("truetype");
+  src: url("../../../runtime-assets/fonts/IBMPlexSans-SemiBold.ttf") format("truetype");
   font-weight: 600;
   font-display: swap;
 }
 @font-face {
   font-family: "Seyn Plex Serif";
-  src: url("runtime-assets/fonts/IBMPlexSerif-Regular.ttf") format("truetype");
+  src: url("../../../runtime-assets/fonts/IBMPlexSerif-Regular.ttf") format("truetype");
   font-weight: 400;
   font-display: swap;
 }
 @font-face {
   font-family: "Seyn Plex Mono";
-  src: url("runtime-assets/fonts/IBMPlexMono-Regular.ttf") format("truetype");
+  src: url("../../../runtime-assets/fonts/IBMPlexMono-Regular.ttf") format("truetype");
   font-weight: 400;
   font-display: swap;
 }

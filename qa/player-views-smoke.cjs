@@ -68,7 +68,7 @@ app.once('browser-window-created', (_, win) => {
   };
   const collapseNow = async () => {
     await click('#reactView [data-collapse-now]');
-    await when('state.currentView !== "now" && progressListeners.size === 1');
+    await when('state.currentView !== "now" && progress.subscriptionCount === 1');
   };
   const artwork = name => pathToFileURL(path.join(__dirname, `../prototype/assets/${name}.svg`)).href;
 
@@ -104,7 +104,7 @@ app.once('browser-window-created', (_, win) => {
 
       const transitions = await js('[player.currentTime, playerPauses]');
       await openNow();
-      await when('progressListeners.size === 2');
+      await when('progress.subscriptionCount === 2');
       await wait(45);
       const expandedReads = await js('[playerReads.compact, playerReads.expanded]');
       await js('for (let i = 0; i < 20; i++) player.dispatchEvent(new Event("timeupdate"))');
@@ -228,11 +228,11 @@ app.once('browser-window-created', (_, win) => {
           ui.${name}.track.getSnapshot = () => { throw new Error('Injected player failure'); };
           toggleMute();`);
         await present(`${host} [data-retry-view]`);
-        await when('progressListeners.size === 1');
+        await when('progress.subscriptionCount === 1');
         await js(`ui.${name}.track.getSnapshot = readPlayer; void 0;`);
         await click(`${host} [data-retry-view]`);
         await present(`${host} ${selector}`);
-        await when('progressListeners.size === 2');
+        await when('progress.subscriptionCount === 2');
       }
       for (const width of [1280, 820]) {
         await setViewport(width);

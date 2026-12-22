@@ -1,6 +1,6 @@
 {
   "name": "seyn-desktop",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "description": "Seyn desktop music player",
   "author": {
     "name": "Seyn",
@@ -14,6 +14,7 @@
     "check": "node --check main.js && node --check preload.js && node --check renderer.js && node --check src/renderer/settings/settingsActions.js && node --check src/renderer/playlists/playlistActions.js",
     "typecheck": "tsc -p tsconfig.renderer.json",
     "build:renderer": "vite build && node --check renderer-build/react-views.js",
+    "build:renderer:debug": "vite build --mode debug && node --check renderer-build/react-views.js",
     "prebuild": "npm run build:renderer",
     "build": "electron-builder"
   },
@@ -52,6 +53,7 @@
       "!dist{,/**/*}",
       "!out{,/**/*}",
       "!qa{,/**/*}",
+      "!SEYN_INTERVIEW_*.md",
       "!*-player-script.js",
       "!scripts{,/**/*}",
       "!python-runtime{,/**/*}",

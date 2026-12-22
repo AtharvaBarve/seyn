@@ -246,7 +246,7 @@ main.js                         Electron main process and IPC handlers
 preload.js                      Safe renderer API bridge
 renderer.js                     UI state, views, playback, history and playlists
 index.html                      Application structure
-style.css                       Centralized dark/light design system
+src/renderer/styles/           Centralized dark/light design system
 
 src/main/services/              Library and YouTube/media services
 
