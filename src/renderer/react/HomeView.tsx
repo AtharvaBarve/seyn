@@ -44,10 +44,12 @@ function TrackCard({ track, songKey, url, backup, fallback, playIcon, play }: {
   play: () => void;
 }) {
   return (
-    <button className="art-card" data-play={songKey} onClick={play}>
-      <TrackArtwork url={url} backup={backup} fallback={fallback} alt={`Artwork for ${track.title || 'track'}`} />
-      <span className="art-card-play" aria-hidden="true">{collectionIcon(playIcon)}</span>
-      <strong>{track.title || 'Untitled'}</strong><small>{track.artist || 'Unknown artist'}</small>
+    <button className="art-card" data-play={songKey} aria-label={`Play ${track.title || 'Untitled'}`} onClick={play}>
+      <span className="art-card-cover">
+        <TrackArtwork url={url} backup={backup} fallback={fallback} />
+        <span className="art-card-play" aria-hidden="true">{collectionIcon(playIcon)}</span>
+      </span>
+      <strong>{track.title || 'Untitled'}</strong><small>{track.artist || track.author || 'Unknown artist'}</small>
     </button>
   );
 }
@@ -56,15 +58,12 @@ export function HomeView({ getSnapshot, subscribe, greeting, actions, ...present
   const { continueListening, hasLocalSongs, recommendationKind, ...collection } = useSyncExternalStore(subscribe, getSnapshot);
   const { tracks } = collection;
   const { icons, trackKey, artUrl, fallbackArt } = presentation;
-  const cover = continueListening.map(track => artUrl(track, { card: true })).find(url => url && url !== fallbackArt);
   const shelfTitle = recommendationKind === 'personalized' ? 'Made for you'
     : recommendationKind === 'discovery' ? 'Discover' : 'From your library';
 
   return (
     <section className="view home-view">
-      <header className="home-masthead">
-        {cover && <img key={cover} className="home-cover" src={cover} alt="" decoding="async"
-          onError={event => { event.currentTarget.hidden = true; }} />}
+      <header>
         <h1 className="home-greeting">{greeting}</h1>
       </header>
       {continueListening.length ? (
