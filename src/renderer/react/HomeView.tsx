@@ -5,7 +5,7 @@ import type { Track, TrackCollectionSnapshot, TrackKeyActions, TrackPresentation
 type HomeSnapshot = TrackCollectionSnapshot & Readonly<{
   continueListening: readonly Track[];
   hasLocalSongs: boolean;
-  hasRecommendations: boolean;
+  recommendationKind: 'personalized' | 'discovery' | null;
 }>;
 
 type HomeDestination = 'history' | 'search' | 'library';
@@ -34,17 +34,18 @@ function SectionHeading({ title, route, label, navigate }: {
   );
 }
 
-function TrackCard({ track, songKey, url, fallback, playIcon, play }: {
+function TrackCard({ track, songKey, url, backup, fallback, playIcon, play }: {
   track: Track;
   songKey: string;
   url: string;
+  backup: string;
   fallback: string;
   playIcon: string;
   play: () => void;
 }) {
   return (
     <button className="art-card" data-play={songKey} onClick={play}>
-      <TrackArtwork url={url} fallback={fallback} alt={`Artwork for ${track.title || 'track'}`} />
+      <TrackArtwork url={url} backup={backup} fallback={fallback} alt={`Artwork for ${track.title || 'track'}`} />
       <span className="art-card-play" aria-hidden="true">{collectionIcon(playIcon)}</span>
       <strong>{track.title || 'Untitled'}</strong><small>{track.artist || 'Unknown artist'}</small>
     </button>
@@ -52,9 +53,11 @@ function TrackCard({ track, songKey, url, fallback, playIcon, play }: {
 }
 
 export function HomeView({ getSnapshot, subscribe, greeting, actions, ...presentation }: HomeViewProps) {
-  const { continueListening, hasLocalSongs, hasRecommendations, ...collection } = useSyncExternalStore(subscribe, getSnapshot);
+  const { continueListening, hasLocalSongs, recommendationKind, ...collection } = useSyncExternalStore(subscribe, getSnapshot);
   const { tracks } = collection;
   const { icons, trackKey, artUrl, fallbackArt } = presentation;
+  const shelfTitle = recommendationKind === 'personalized' ? 'Made for you'
+    : recommendationKind === 'discovery' ? 'Discover' : 'From your library';
 
   return (
     <section className="view home-view">
@@ -65,7 +68,7 @@ export function HomeView({ getSnapshot, subscribe, greeting, actions, ...present
           <div className="art-strip">
             {continueListening.map((track) => {
               const key = trackKey(track);
-              return <TrackCard key={key} track={track} songKey={key} url={artUrl(track, { card: true })}
+              return <TrackCard key={key} track={track} songKey={key} url={artUrl(track, { card: true })} backup={artUrl(track)}
                 fallback={fallbackArt} playIcon={icons.play} play={() => actions.play(key, continueListening.map(trackKey))} />;
             })}
           </div>
@@ -80,8 +83,9 @@ export function HomeView({ getSnapshot, subscribe, greeting, actions, ...present
       )}
       {tracks.length > 0 && (
         <section className="content-section">
-          <SectionHeading title={hasRecommendations ? 'Made for you' : 'From your library'}
-            route="search" label="Explore" navigate={actions.navigate} />
+          <SectionHeading title={shelfTitle}
+            route={recommendationKind ? 'search' : 'library'}
+            label={recommendationKind ? 'Explore' : 'Open library'} navigate={actions.navigate} />
           <TrackCollection {...collection} {...presentation} actions={bindTrackActions(tracks, trackKey, {
             ...actions,
             play: (key) => actions.play(key, tracks.map(trackKey)),

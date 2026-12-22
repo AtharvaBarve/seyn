@@ -2,7 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('node:url');
 const { registerWindowControls } = require('./src/main/ipc/windowControls');
-const { searchYoutube, getLyricsFromVideo, resolvePlaybackSource, downloadAudio, cancelDownload, cancelRequest, getActiveCachePaths, CACHE_DIR, audioPathById, thumbPathById } = require('./src/main/services/youtubeService');
+const { searchYoutube, getTrackRadio, getLyricsFromVideo, resolvePlaybackSource, downloadAudio, cancelDownload, cancelRequest, getActiveCachePaths, CACHE_DIR, audioPathById, thumbPathById } = require('./src/main/services/youtubeService');
 const { scanMusicFolder } = require('./src/main/services/libraryService');
 const { createProfileService } = require('./src/main/services/profileService');
 const { createCacheService } = require('./src/main/services/cacheService');
@@ -83,7 +83,7 @@ app.whenReady().then(() => {
     cache,
     metadata,
     library: { scanMusicFolder },
-    media: { searchYoutube, getLyricsFromVideo, resolvePlaybackSource, downloadAudio, cancelDownload, cancelRequest, getActiveCachePaths, audioPathById, thumbPathById },
+    media: { searchYoutube, getTrackRadio, getLyricsFromVideo, resolvePlaybackSource, downloadAudio, cancelDownload, cancelRequest, getActiveCachePaths, audioPathById, thumbPathById },
   });
   // Remove only abandoned provider temporary files. The cache service knows
   // the application-owned filename pattern and leaves active paths alone.

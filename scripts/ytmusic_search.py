@@ -23,7 +23,9 @@ def get_artist_name(item):
 
 
 def thumbnail_urls(item):
-    thumbnails = item.get("thumbnails") or []
+    thumbnails = item.get("thumbnails") or item.get("thumbnail") or []
+    if isinstance(thumbnails, str):
+        return [thumbnails]
     return [thumb.get("url") for thumb in thumbnails if thumb.get("url")]
 
 
@@ -31,7 +33,8 @@ def main():
     script_started_at = time.perf_counter()
     emit_phase("script-start", script_started_at)
     parser = argparse.ArgumentParser(description="Search YouTube Music via ytmusicapi web requests.")
-    parser.add_argument("query", nargs="+", help="Song title and artist to search for")
+    parser.add_argument("query", nargs="*", help="Song title and artist to search for")
+    parser.add_argument("--radio", metavar="VIDEO_ID", help="Get radio tracks for a song")
     args = parser.parse_args()
 
     query = " ".join(args.query)
@@ -44,7 +47,11 @@ def main():
         ytm = YTMusic()
         emit_phase("client-ready", client_started_at)
         network_started_at = time.perf_counter()
-        results = ytm.search(query, filter="songs", limit=25)
+        if args.radio:
+            playlist = ytm.get_watch_playlist(videoId=args.radio, radio=True, limit=25)
+            results = playlist.get("tracks") or []
+        else:
+            results = ytm.search(query, filter="songs", limit=25)
         emit_phase("network-complete", network_started_at)
     except Exception as exc:
         print(json.dumps({"error": str(exc)}))
@@ -54,6 +61,8 @@ def main():
     items = []
     for item in results[:25]:
         video_id = item.get("videoId")
+        if not video_id:
+            continue
         title = item.get("title") or "Unknown title"
         artist = get_artist_name(item)
 
@@ -66,7 +75,7 @@ def main():
             "videoId": video_id,
             "title": title,
             "artist": artist,
-            "duration": item.get("duration") or "0:00",
+            "duration": item.get("duration") or item.get("length") or "0:00",
             "thumbnail": smallest,
             "thumbnailMedium": medium,
             "thumbnailLarge": best,

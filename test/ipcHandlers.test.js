@@ -9,6 +9,23 @@ function setup(options) {
   return (name, ...args) => handlers.get(name)({}, ...args);
 }
 
+test('track radio uses the recommendations cache with case-sensitive video IDs', async () => {
+  const { createMetadataService } = require('../src/main/services/metadataService');
+  const calls = [];
+  const invoke = setup({
+    metadata: createMetadataService(),
+    media: { getTrackRadio: async (id) => { calls.push(id); return [{ videoId: id }]; } },
+  });
+  const controller = createMetadataController({
+    api: { getTrackRadio: (...args) => invoke('get-track-radio', ...args) },
+  });
+  assert.deepEqual((await controller.radio('SeedID')).value, [{ videoId: 'SeedID' }]);
+  await controller.radio('SeedID');
+  await controller.radio('seedid');
+  await assert.rejects(controller.radio('../invalid'), { code: 'invalid' });
+  assert.deepEqual(calls, ['SeedID', 'seedid']);
+});
+
 test('metadata keeps empty successes and distinguishes sanitized failures through controller', async () => {
   let failure;
   const invoke = setup({ metadata: { request: async () => {

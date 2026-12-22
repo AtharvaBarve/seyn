@@ -10,6 +10,18 @@ const { setTimeout: wait } = require('node:timers/promises');
 const [fixtures, profile, mode] = process.argv.slice(2);
 fs.mkdirSync(profile, { recursive: true });
 app.setPath('userData', profile);
+if (mode === 'restart') {
+  // Simulate older profiles that saved a separate row for every play.
+  const service = require('../src/main/services/profileService').createProfileService(profile);
+  const settings = structuredClone(service.read());
+  settings.history.unshift({
+    ...settings.history.at(-1),
+    historyEntryId: 'legacy-replay',
+    playedAt: Date.now(),
+  });
+  service.update(settings);
+  service.close();
+}
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [fixtures] });
 const handle = ipcMain.handle.bind(ipcMain);
 let metadataCalls = 0;
@@ -39,7 +51,14 @@ app.once('browser-window-created', (_, win) => {
   }
   async function play(index, title) {
     await js(`document.querySelectorAll('#reactView [data-play]')[${index}].click()`);
-    await until(`state.playing && state.history[0]?.title === "${title}" && state.currentSong.title === "${title}"`);
+    await until(`state.playing && state.currentSong.title === "${title}"`);
+  }
+  async function sortHistory(value) {
+    await js(`(() => {
+      const select = document.querySelector('.history-sort select');
+      select.value = ${JSON.stringify(value)};
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
   }
 
   web.once('did-finish-load', async () => {
@@ -52,6 +71,10 @@ app.once('browser-window-created', (_, win) => {
         assert.deepEqual(await rows(), ['Beta', 'Alpha']);
         await route('history');
         assert.deepEqual(await rows(), ['Beta', 'Alpha']);
+        const plays = await js('state.history.map(({ historyEntryId, playedAt }) => ({ historyEntryId, playedAt }))');
+        assert.equal(new Set(plays.map(play => play.historyEntryId)).size, 2);
+        assert.ok(plays.every(play => play.historyEntryId !== 'legacy-replay'));
+        assert.ok(plays.every((play, index) => play.playedAt > 1 && (index === 0 || play.playedAt <= plays[index - 1].playedAt)));
         assert.equal(await js('state.playlists[0].songs[0].title'), 'Beta');
         await route('settings');
         await click('[data-clear-history]');
@@ -88,9 +111,20 @@ app.once('browser-window-created', (_, win) => {
       await play(1, 'Beta');
       await route('history');
       assert.deepEqual(await rows(), ['Beta', 'Alpha']);
-      await play(1, 'Alpha');
-      assert.deepEqual(await queue(), ['Beta', 'Alpha']);
+      const firstPlays = await js('state.history.map(({ historyEntryId, playedAt }) => ({ historyEntryId, playedAt }))');
+      await sortHistory('title');
+      await until('document.querySelector("#reactView .track-copy strong")?.textContent === "Alpha"');
+      assert.deepEqual(await rows(), ['Alpha', 'Beta']);
+      await play(0, 'Alpha');
+      assert.deepEqual(await queue(), ['Alpha', 'Beta']);
       await until('document.querySelector("#reactView .track-row.current strong")?.textContent === "Alpha"');
+      await sortHistory('first-played');
+      await until('document.querySelector("#reactView .track-copy strong")?.textContent === "Beta"');
+      assert.deepEqual(await rows(), ['Beta', 'Alpha']);
+      assert.deepEqual(await js('state.history.map(({ historyEntryId, playedAt }) => ({ historyEntryId, playedAt }))'), firstPlays);
+      assert.equal(await js('state.playCounts[trackKey(state.currentSong)]'), 2);
+      assert.equal(await js('document.querySelectorAll("#reactView .track-row.current").length'), 1);
+      assert.deepEqual(await js('ui.home.getSnapshot().continueListening.map(track => track.title)'), ['Beta', 'Alpha']);
       await route('likes');
       await js('document.querySelectorAll("#reactView [data-like]")[1].click()');
       await until('document.querySelectorAll("#reactView .track-row").length === 1');

@@ -118,7 +118,7 @@ function handlePythonDiagnostic(chunk, requestId) {
   });
 }
 
-function spawnYtMusicSearch(term, requestId = '') {
+function spawnYtMusicSearch(args, requestId = '') {
   const scriptRoot = app.isPackaged
     ? path.join(process.resourcesPath, 'scripts')
     : path.join(__dirname, '..', '..', '..', 'scripts');
@@ -126,7 +126,7 @@ function spawnYtMusicSearch(term, requestId = '') {
   const scriptPath = path.join(scriptRoot, 'ytmusic_search.py');
 
   return new Promise((resolve, reject) => {
-    spawnPython(scriptPath, [term], requestId).then((child) => {
+    spawnPython(scriptPath, args, requestId).then((child) => {
       let stdout = '';
       let stderr = '';
 
@@ -208,27 +208,34 @@ function spawnYtMusicLyrics(videoId, requestId = '') {
   });
 }
 
+function mapYtMusicTracks(results) {
+  return results.map((item) => ({
+    id: item.videoId || item.id,
+    title: item.title,
+    artist: item.artist || 'Unknown artist',
+    duration: item.duration || '0:00',
+    thumbnail: item.thumbnail || '',
+    thumbnailMedium: item.thumbnailMedium || item.thumbnail || '',
+    thumbnailLarge: item.thumbnailLarge || item.thumbnail || '',
+    thumbnailVariants: Array.isArray(item.thumbnailVariants) ? item.thumbnailVariants : [],
+    videoId: item.videoId || item.id,
+    source: 'youtube-music',
+    author: item.artist || 'Unknown artist',
+    url: item.url || `https://music.youtube.com/watch?v=${item.videoId || item.id}`,
+    lyrics: item.lyrics || '',
+  }));
+}
+
+async function getTrackRadio(videoId, requestId = '') {
+  return mapYtMusicTracks(await spawnYtMusicSearch([`--radio=${videoId}`], requestId));
+}
+
 async function searchYoutube(query, source = 'youtube-music', requestId = '') {
   const term = formatQuery(query, source);
   if (!term) return [];
 
   if (source === 'youtube-music') {
-    const results = await spawnYtMusicSearch(term, requestId);
-    return results.map((item) => ({
-        id: item.videoId || item.id,
-        title: item.title,
-        artist: item.artist || 'Unknown artist',
-        duration: item.duration || '0:00',
-        thumbnail: item.thumbnail || '',
-        thumbnailMedium: item.thumbnailMedium || item.thumbnail || '',
-        thumbnailLarge: item.thumbnailLarge || item.thumbnail || '',
-        thumbnailVariants: Array.isArray(item.thumbnailVariants) ? item.thumbnailVariants : [],
-        videoId: item.videoId || item.id,
-        source: 'youtube-music',
-        author: item.artist || 'Unknown artist',
-        url: item.url || `https://music.youtube.com/watch?v=${item.videoId || item.id}`,
-        lyrics: item.lyrics || '',
-    }));
+    return mapYtMusicTracks(await spawnYtMusicSearch(['--', term], requestId));
   }
 
   const result = await ytSearch(term);
@@ -512,6 +519,7 @@ function getActiveCachePaths() {
 module.exports = {
   ensureCacheDir,
   searchYoutube,
+  getTrackRadio,
   getLyricsFromVideo,
   resolvePlaybackSource,
   downloadAudio,

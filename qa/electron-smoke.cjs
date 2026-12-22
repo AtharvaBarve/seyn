@@ -12,7 +12,10 @@ const log = (...values) => console.log('CHECK', ...values)
 log(profile)
 app.once('browser-window-created', (_, win) => {
   const web = win.webContents
-  const js = expression => web.executeJavaScript(expression, true)
+  const js = async expression => {
+    try { return await web.executeJavaScript(expression, true) }
+    catch (error) { throw new Error(`Renderer evaluation failed: ${expression}`, { cause: error }) }
+  }
   const click = async selector => {
     const node = 'document.querySelector(' + JSON.stringify(selector) + ')'
     await until('!!' + node)
@@ -36,13 +39,30 @@ app.once('browser-window-created', (_, win) => {
   web.once('did-finish-load', async () => {
     try {
       await until('!!document.querySelector("h1")')
+      await until(`(() => {
+        const canvases = document.querySelectorAll('.starfield canvas')
+        const canvas = canvases[0]
+        if (canvases.length !== 1 || canvas.width <= 1 || canvas.height <= 1) return false
+        const field = canvas.getBoundingClientRect()
+        return ['.sidebar', '.workspace', '.player-bar'].every(selector => {
+          const region = document.querySelector(selector).getBoundingClientRect()
+          return field.left <= region.left && field.right >= region.right &&
+            field.top <= region.top && field.bottom >= region.bottom
+        })
+      })()`)
+      await js('window.startupStarfield = document.querySelector(".starfield canvas")')
       log('startup', process.uptime())
       await shot('home')
-      await route('settings')
+      for (const name of ['search', 'library', 'playlists', 'likes', 'history', 'settings']) {
+        await route(name)
+        await until(`!!document.querySelector('.nav-item.active[data-route="${name}"]')`)
+        assert.ok(await js('document.querySelector(".starfield canvas") === window.startupStarfield'))
+      }
+      await until('!!document.querySelector("#themeSelect")')
       for (const mode of ['light','oled','dark']) {
         await js("themeSelect.value='"+mode+"';themeSelect.dispatchEvent(new Event('change',{bubbles:true}))")
+        await until(`document.documentElement.dataset.theme === ${JSON.stringify(mode)}`)
         if (mode === 'light') await shot(mode)
-        assert.equal(await js('document.documentElement.dataset.theme'), mode)
       }
       await js('api.setSettings(' + JSON.stringify({ musicFolder: folder, volume: 0.02 }) + ')')
       await js('api.getLocalSongs().then(s=>{publishState({songs:s}); playback.volume(.02)})')

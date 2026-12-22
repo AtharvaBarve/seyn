@@ -111,6 +111,7 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await js('state.queue.repeat'), 'one');
       await click('.player-bar [data-action="repeat"]');
       await until(() => js('!autoReplaySetting.checked'), 'Repeat did not update from player');
+      await until(() => saved().autoReplay === false, 'Turning off repeat was not persisted');
       assert.equal(await js('state.queue.repeat'), 'off');
       await click('#syncLyricsSetting');
       await until(() => saved().syncLyrics === false, 'Lyrics setting was not persisted');

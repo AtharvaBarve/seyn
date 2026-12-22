@@ -1,6 +1,10 @@
 const FALLBACK_ART = new URL('runtime-assets/no-cover.svg', location.href).href;
+const artworkSizes = { compact: 120, card: 440, expanded: 1080 };
+const artworkHosts = /^(?:lh[1-6]|yt3)\.googleusercontent\.com$/i;
+const artworkDimensions = /=w(\d+)-h(\d+)(?=-|$)/;
 const { createStore } = window.SeynStore;
 const { createQueueModel } = window.SeynQueueModel;
+const { pickSeeds, rankRadioTracks } = window.SeynRecommendations;
 
 const SESSION_GREETING = (() => {
   const hour = new Date().getHours();
@@ -22,6 +26,7 @@ const icons = {
   previous: '<path d="M6 5v14M10 12l9-7v14l-9-7Z"/>',
   next: '<path d="M18 5v14M14 12 5 5v14l9-7Z"/>',
   repeat: '<path d="M4 7h14l-3-3m3 3-3 3M20 17H6l3 3m-3-3 3-3"/>',
+  repeatOne: '<path d="M4 7h14l-3-3m3 3-3 3M20 17H6l3 3m-3-3 3-3M10.5 11.5 12 10v4"/>',
   play: '<path d="m8 5 11 7-11 7V5Z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M8 5v14M16 5v14" stroke-width="2.5"/>',
   volume: '<path d="M4 10h3l5-4v12l-5-4H4v-4Zm12 2.5c1.4-1.3 1.4-3.7 0-5M18.5 7c2.2 2 2.2 8 0 10"/>',
@@ -41,14 +46,24 @@ const state = {
   position: 0, duration: 0, volume: 0.8, muted: false, theme: 'dark', syncLyrics: true,
   autoReplay: false, songs: [], videos: [], searchResults: [], query: '', searchCategory: 'songs',
   searchStatus: 'idle', recommendations: [], similarSongs: [], liked: [], likedSongs: [],
-  history: [], playlists: [], playCounts: {}, selectedPlaylistId: null, lyricsToken: 0, lyricsStatus: 'idle', activeLyricIndex: -1,
-  similarToken: 0, recommendationToken: 0, queue: createQueueModel(), palette: null,
+  history: [], historySort: 'first-played', playlists: [], playCounts: {}, selectedPlaylistId: null, lyricsToken: 0, lyricsStatus: 'idle', activeLyricIndex: -1,
+  similarToken: 0, recommendationKind: null, queue: createQueueModel(), palette: null,
 };
 const store = createStore(state);
 const settingsSnapshot = store.selectSnapshot(({ theme, volume, autoReplay, syncLyrics, musicFolder, cacheInfo }) => ({
   theme, volume, autoReplay, syncLyrics, musicFolder, cacheInfo,
 }));
 const collectionFields = { library: 'songs', history: 'history', likes: 'likedSongs' };
+const historyTitleOrder = new WeakMap();
+const historyTitleCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+function sortedHistory(history, sort) {
+  if (sort !== 'title') return history;
+  if (!historyTitleOrder.has(history)) {
+    const sorted = [...history].sort((a, b) => historyTitleCollator.compare(a.title || '', b.title || ''));
+    historyTitleOrder.set(history, sorted);
+  }
+  return historyTitleOrder.get(history);
+}
 const collectionTrackKeys = new WeakMap();
 function createCollectionIndicatorSelector() {
   let visibleLikes = null;
@@ -85,8 +100,9 @@ const playlistSnapshot = store.selectSnapshot((current) => {
 const collectionSnapshots = Object.fromEntries(Object.entries(collectionFields).map(([route, field]) => {
   const indicators = createCollectionIndicatorSelector();
   return [route, store.selectSnapshot((current) => {
-    const tracks = current[field];
-    return { tracks, ...indicators(tracks, current) };
+    const historySort = route === 'history' ? current.historySort : undefined;
+    const tracks = historySort ? sortedHistory(current.history, historySort) : current[field];
+    return { tracks, historySort, ...indicators(tracks, current) };
   })];
 }));
 const searchIndicators = createCollectionIndicatorSelector();
@@ -117,15 +133,26 @@ function createShelfSelector(limit) {
 }
 const continueListeningShelf = createShelfSelector(5);
 const madeForYouShelf = createShelfSelector(10);
+const libraryShelf = createShelfSelector(10);
+const knownVideoIds = new WeakMap();
+function videoIds(tracks) {
+  if (!knownVideoIds.has(tracks)) knownVideoIds.set(tracks, new Set(tracks.map(track => track.videoId)));
+  return knownVideoIds.get(tracks);
+}
 const homeIndicators = createCollectionIndicatorSelector();
 const homeSnapshot = store.selectSnapshot((current) => {
-  const { history, recommendations, similarSongs, songs, currentSong } = current;
+  const { history, likedSongs, recommendations, recommendationKind, songs, currentSong } = current;
   const continueListening = continueListeningShelf(null, history);
-  const tracks = madeForYouShelf(currentSong && trackKey(currentSong), recommendations, similarSongs, songs);
+  const excluded = currentSong && trackKey(currentSong);
+  const candidates = recommendationKind === 'personalized'
+    ? recommendations.filter(track => !videoIds(history).has(track.videoId) && !videoIds(likedSongs).has(track.videoId))
+    : recommendations;
+  const recommendedTracks = madeForYouShelf(excluded, candidates);
+  const tracks = recommendedTracks.length ? recommendedTracks : libraryShelf(excluded, songs);
   return {
     continueListening, tracks,
     hasLocalSongs: songs.length > 0,
-    hasRecommendations: recommendations.length > 0,
+    recommendationKind: recommendedTracks.length ? recommendationKind : null,
     ...homeIndicators(tracks, current),
   };
 });
@@ -156,13 +183,13 @@ const lyricCursor = {
     return () => lyricCursorListeners.delete(listener);
   },
 };
-const playerControlsSnapshot = store.selectSnapshot(({ playing, queue, volume, muted, panelOpen, panel }) => ({
-  playing, shuffle: queue.shuffle, repeat: queue.repeat, volume, muted, openPanel: panelOpen ? panel : null,
+const playerControlsSnapshot = store.selectSnapshot(({ playing, queue, autoReplay, volume, muted, panelOpen, panel }) => ({
+  playing, shuffle: queue.shuffle, autoReplay, volume, muted, openPanel: panelOpen ? panel : null,
 }));
 const compactTrackSnapshot = store.selectSnapshot(({ currentSong, playbackStatus, playbackError }) => ({
   title: currentSong?.title || 'Nothing playing',
   artworkAlt: currentSong?.title || '',
-  artwork: artUrl(currentSong),
+  artwork: artUrl(currentSong, { size: 'compact' }),
   subtitle: playbackError || (playbackStatus === 'preparing' ? 'Preparing playback…' : currentSong?.artist || 'Select a song'),
 }));
 const expandedTrackSnapshot = store.selectSnapshot(({ currentSong, previousView, liked, playbackStatus, playbackError }) => {
@@ -178,10 +205,11 @@ const expandedTrackSnapshot = store.selectSnapshot(({ currentSong, previousView,
 
 const player = document.getElementById('player');
 const api = window.electronAPI;
+let lastAudibleVolume = state.volume;
 const settingsActions = window.SeynSettings.createSettingsActions({
   state, api, publish: publishState,
   applyTheme: (mode) => themeController?.applyMode(mode),
-  setVolume: (value) => playback.volume(value),
+  setVolume: setPlaybackVolume,
 });
 const playlists = window.SeynPlaylists.createPlaylistActions({
   getState: store.getState, publish: publishState, persist: saveSettings, trackKey,
@@ -203,38 +231,64 @@ function emitPerformanceMetric(metric) { const event = { timestamp: new Date().t
 function performanceNow() { return window.performance?.now?.() ?? Date.now(); }
 function requestId(kind) { performanceSequence += 1; return `${kind}-${Date.now()}-${performanceSequence}`; }
 function trackKey(song) { return String(song?.id || song?.videoId || song?.path || `${song?.title || ''}::${song?.artist || ''}`); }
-function artworkValue(song, { expanded = false, card = false } = {}) {
-  const variants = Array.isArray(song?.thumbnailVariants) ? song.thumbnailVariants.map((item) => typeof item === 'string' ? item : item?.url).filter(Boolean) : [];
-  const candidates = expanded
-    ? [song?.thumbnailLarge, song?.artwork, song?.highResThumbnail, variants.at(-1), song?.thumbnail, song?.art]
-    : [song?.thumbnailMedium, card ? variants.at(-2) : null, song?.thumbnail, song?.art];
-  return candidates.find((value) => typeof value === 'string' && value.trim()) || '';
+function artworkVariants(song) {
+  const variants = Array.isArray(song?.thumbnailVariants) ? song.thumbnailVariants : [];
+  return variants.map(item => {
+    const url = typeof item === 'string' ? item : item?.url;
+    const dimensions = typeof url === 'string' ? artworkDimensions.exec(url) : null;
+    return { url, size: Math.max(Number(item?.width) || 0, Number(item?.height) || 0,
+      Number(dimensions?.[1]) || 0, Number(dimensions?.[2]) || 0) };
+  }).filter(({ url }) => typeof url === 'string' && url.trim()).sort((a, b) => a.size - b.size);
 }
-function artUrl(song, options = {}) { const value = artworkValue(song, options); if (!value) return FALLBACK_ART; return /^(https?:|file:|data:)/i.test(value) ? value : `file://${encodeURI(value)}`; }
-function artworkSources(song) { return { low: artUrl(song, { card: true }), high: artUrl(song, { expanded: true }) }; }
+
+function sizedArtwork(value, size) {
+  if (!size || !/^https:\/\//i.test(value)) return value;
+  const url = URL.parse(value);
+  if (!url || !artworkHosts.test(url.hostname)) return value;
+  const dimensions = artworkDimensions.exec(url.pathname);
+  if (!dimensions) return value;
+  const width = Number(dimensions[1]);
+  const height = Number(dimensions[2]);
+  const scale = size / Math.max(width, height);
+  if (!Number.isFinite(scale) || scale <= 0) return value;
+  url.pathname = url.pathname.replace(artworkDimensions, `=w${Math.max(1, Math.round(width * scale))}-h${Math.max(1, Math.round(height * scale))}`);
+  return url.href;
+}
+
+function artUrl(song, { card = false, size = card ? 'card' : 'thumbnail' } = {}) {
+  const variants = artworkVariants(song);
+  const best = [song?.highResThumbnail, song?.thumbnailLarge, variants.at(-1)?.url, song?.artwork];
+  const cardVariant = variants.find(variant => variant.size >= artworkSizes.card)?.url;
+  const candidates = size === 'expanded' || size === 'card'
+    ? [size === 'card' && cardVariant, ...best, song?.thumbnailMedium, song?.thumbnail, song?.art]
+    : size === 'compact'
+      ? [song?.thumbnailMedium, variants.find(variant => variant.size >= artworkSizes.compact)?.url, song?.thumbnail, song?.art, ...best]
+      : [song?.thumbnail, variants[0]?.url, song?.thumbnailMedium, song?.art, ...best];
+  const value = candidates.find(candidate => typeof candidate === 'string' && candidate.trim());
+  if (!value) return FALLBACK_ART;
+  const source = value.trim();
+  const target = size === 'card' || size === 'expanded' ? artworkSizes[size] : undefined;
+  return /^(https?:|file:|data:)/i.test(source) ? sizedArtwork(source, target) : `file://${encodeURI(source)}`;
+}
+function artworkSources(song) { return { low: artUrl(song, { size: 'compact' }), high: artUrl(song, { size: 'expanded' }) }; }
 function formatTime(value) { const seconds = Math.max(0, Math.floor(Number(value) || 0)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`; }
 function durationSeconds(song) { if (Number.isFinite(Number(song?.seconds))) return Number(song.seconds); const value = String(song?.duration || '0:00').split(':').map(Number); return value.length === 2 ? value[0] * 60 + value[1] : Number(value[0]) || 0; }
 function publishState(patch) { store.setState(current => Object.assign(current, patch)); }
-function saveSettings(patch) { void api.setSettings(patch); }
+function saveSettings(patch) {
+  void api.setSettings(patch).catch((error) => console.warn('[settings] save failed', error));
+}
 function dedupe(items) { const seen = new Set(); return (items || []).filter((item) => { const key = trackKey(item); if (seen.has(key)) return false; seen.add(key); return true; }); }
 function setRange(input, value, max) { if (!input) return; const ratio = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0; input.style.setProperty('--progress', `${ratio}%`); }
 
 function promoteArtwork(image, highResolution) {
   if (!highResolution || highResolution === image.currentSrc || highResolution === image.src) return;
   const preload = new Image();
-  let animation;
-  preload.onload = () => {
-    if (!image.isConnected) return;
-    image.classList.add('changing');
-    image.src = highResolution;
-    animation = requestAnimationFrame(() => image.classList.remove('changing'));
-  };
+  let active = true;
   preload.src = highResolution;
-  return () => {
-    preload.onload = null;
-    if (animation !== undefined) cancelAnimationFrame(animation);
-    image.classList.remove('changing');
-  };
+  preload.decode().then(() => {
+    if (active && image.isConnected) image.src = highResolution;
+  }).catch(() => {});
+  return () => { active = false; };
 }
 const progressListeners = new Set();
 function connectProgress(range, elapsed, duration) {
@@ -259,7 +313,7 @@ function updatePlaybackProgress() {
 
 const playerActions = {
   toggle: () => playback.toggle(), previous: previousTrack, next: () => nextTrack(), shuffle: toggleShuffle,
-  repeat: settingsActions.cycleRepeat, mute: toggleMute, panel: togglePanel,
+  repeat: settingsActions.toggleRepeat, mute: toggleMute, panel: togglePanel,
   seek(seconds) {
     playback.seek(seconds);
     state.position = player.currentTime || 0;
@@ -267,13 +321,23 @@ const playerActions = {
     updateLyricCursor();
   },
   volume(value, expanded) {
-    if (expanded) playback.volume(value);
+    if (expanded) setPlaybackVolume(value);
     else settingsActions.setVolume(value);
   },
 };
 const playerProps = { controls: playerControlsSnapshot, connectProgress, icons, fallbackArt: FALLBACK_ART, actions: playerActions };
 
-function findSong(key) { return [state.currentSong, ...state.songs, ...state.videos, ...state.searchResults, ...state.likedSongs, ...state.history, ...state.recommendations, ...state.similarSongs, ...state.playlists.flatMap((p) => p.songs || [])].filter(Boolean).find((song) => trackKey(song) === key); }
+function withoutHistoryEntry(song) {
+  if (!song?.historyEntryId) return song;
+  const { historyEntryId, playedAt, ...track } = song;
+  return track;
+}
+function findSong(key) {
+  const song = [state.currentSong, ...state.songs, ...state.videos, ...state.searchResults,
+    ...state.likedSongs, ...state.history, ...state.recommendations, ...state.similarSongs,
+    ...state.playlists.flatMap((p) => p.songs || [])].find((item) => item && trackKey(item) === key);
+  return withoutHistoryEntry(song);
+}
 const trackViewActions = {
   like: (key) => toggleLike(findSong(key)),
   add: (key) => addToPlaylist(findSong(key)),
@@ -290,6 +354,7 @@ function toggleLike(song) {
   };
   publishState(patch);
   saveSettings(patch);
+  if (state.currentView === 'home') void refreshRecommendations();
 }
 function selectedPlaylist() {
   return state.playlists.find((playlist) => playlist.id === state.selectedPlaylistId);
@@ -380,13 +445,17 @@ function trackReady(song, id) {
     const key = trackKey(song);
     upgradeSavedArtwork(song);
     state.playCounts[key] = (state.playCounts[key] || 0) + 1;
-    const previous = state.history.find(item => trackKey(item) === key);
-    const history = [{ ...previous, ...song, id: key }, ...state.history.filter(item => trackKey(item) !== key)];
-    publishState({ history });
-    saveSettings({ history, playCounts: state.playCounts });
+    if (state.history.some(item => trackKey(item) === key)) {
+      saveSettings({ playCounts: state.playCounts });
+    } else {
+      const history = [{ ...song, id: key, historyEntryId: id, playedAt: Date.now() }, ...state.history];
+      publishState({ history });
+      saveSettings({ history, playCounts: state.playCounts });
+    }
   }
-  updateTheme(artworkSources(song).high);
+  updateTheme(artUrl(song, { size: 'compact' }));
   void fetchLyrics(song);
+  if (song.source === 'youtube-music' && state.currentView === 'home') void refreshRecommendations();
 }
 
 async function fetchLyrics(song) {
@@ -426,11 +495,38 @@ function updateLyricCursor() {
   const lines = state.currentSong?.lyricsLines || emptyLyricLines;
   setLyricCursor(lines.findLastIndex((line) => Number(line.start) <= state.position));
 }
+let recommendationRequest = null;
+let completedRecommendationKey = null;
 async function refreshRecommendations() {
-  if (state.recommendations.length || state.recommendationToken) return;
-  const token = ++state.recommendationToken;
-  const queries = state.history.length ? [`${state.history[0].artist || state.history[0].title} similar songs`] : ['indie music discoveries', 'popular songs'];
-  try { const batches = await Promise.all(queries.map((query) => metadata.search(query, 'youtube-music', 'recommendations'))); if (token !== state.recommendationToken) return; publishState({ recommendations: dedupe(batches.flatMap((result) => result.value || [])).slice(0, 18) }); } catch { if (token === state.recommendationToken) { publishState({ recommendations: [] }); } }
+  const seeds = pickSeeds(state, trackKey);
+  const key = seeds.map(song => song.videoId).sort().join('|');
+  if (recommendationRequest?.key === key) return;
+  if (recommendationRequest) metadata.cancelKind('recommendations');
+  if (completedRecommendationKey === key) {
+    recommendationRequest = null;
+    return;
+  }
+
+  const request = { key };
+  recommendationRequest = request;
+  const kind = seeds.length ? 'personalized' : 'discovery';
+  if (state.recommendationKind !== kind) {
+    completedRecommendationKey = null;
+    publishState({ recommendations: [], recommendationKind: null });
+  }
+  const tasks = seeds.length
+    ? seeds.map(seed => metadata.radio(seed.videoId))
+    : ['indie music discoveries', 'popular songs'].map(query => metadata.search(query, 'youtube-music', 'recommendations'));
+  const responses = await Promise.allSettled(tasks);
+  if (recommendationRequest !== request) return;
+  recommendationRequest = null;
+  const batches = responses.flatMap(result =>
+    result.status === 'fulfilled' && Array.isArray(result.value.value) ? [result.value.value] : []);
+  const recommendations = seeds.length
+    ? rankRadioTracks(batches, seeds, [...state.history, ...state.likedSongs])
+    : dedupe(batches.flat()).slice(0, 10);
+  completedRecommendationKey = recommendations.length && responses.every(result => result.status === 'fulfilled') ? key : null;
+  publishState({ recommendations, recommendationKind: kind });
 }
 async function search() {
   const query = state.query.trim(); if (!query) return;
@@ -460,6 +556,7 @@ function playEntry(entry) {
   startPlayback(entry.track);
 }
 function startPlayback(song, playbackList = null) {
+  themeController?.cancel();
   metadata.cancelKind('lyrics');
   state.lyricsToken++;
   state.lyricsStatus = 'idle';
@@ -474,7 +571,8 @@ function playSong(song, list = null) {
   startPlayback(song, list);
 }
 function playSavedTrack(route, key) {
-  playSong(findSong(key), state[collectionFields[route]]);
+  const { tracks } = collectionSnapshots[route].getSnapshot();
+  playSong(findSong(key), route === 'history' ? tracks.map(withoutHistoryEntry) : tracks);
 }
 function playSearchTrack(key) {
   playSong(findSong(key), state.searchResults);
@@ -482,16 +580,13 @@ function playSearchTrack(key) {
 function playHomeTrack(key, keys) {
   playSong(findSong(key), keys.map(findSong).filter(Boolean));
 }
-function nextTrack(options) {
-  const next = state.queue.next(options);
+function nextTrack({ automatic = false } = {}) {
+  const next = state.queue.next({ automatic });
   if (next) playEntry(next);
-  else {
-    player.pause();
-    publishState({ playing: false, playbackStatus: 'ended' });
-  }
+  else if (automatic) publishState({ playing: false, playbackStatus: 'ended' });
 }
 function previousTrack() { const previous = state.queue.previous(); if (previous) playEntry(previous); }
-function updateTheme(source = artworkSources(state.currentSong || {}).high) { if (!themeController) return; themeController.cancel(); themeController.applyArtwork(source || FALLBACK_ART, state.theme).then((result) => { if (!result?.stale) { state.palette = result.palette; } }).catch(() => {}); }
+function updateTheme(source = artUrl(state.currentSong, { size: 'compact' })) { if (!themeController) return; themeController.applyArtwork(source || FALLBACK_ART, state.theme).then((result) => { if (!result?.stale) { state.palette = result.palette; } }).catch(() => {}); }
 let previousScrollTop = 0;
 let restoreScroll = false;
 function navigate(route) {
@@ -500,13 +595,13 @@ function navigate(route) {
   if (route === 'now' && state.currentView !== 'now') {
     previousScrollTop = document.getElementById('viewRoot').scrollTop;
     previousView = state.currentView;
-    panelOpen = Boolean(state.currentSong) && !compactContext.matches;
-  } else if (compactContext.matches) {
+  } else if (!restoreScroll && compactContext.matches) {
     panelOpen = false;
   }
   const currentView = restoreScroll ? previousView : route;
   publishState({ previousView, panelOpen, currentView });
   if (route === 'search') focusSearch();
+  if (currentView === 'home') void refreshRecommendations();
 }
 function focusSearch() { document.getElementById('globalSearch')?.focus(); }
 function routeReady() {
@@ -560,7 +655,7 @@ const queuePanelActions = {
 };
 function openQueuePicker() {
   const tracks = dedupe([...state.searchResults, ...state.songs, ...state.likedSongs, ...state.history,
-    ...state.playlists.flatMap(p => p.songs), ...state.recommendations]);
+    ...state.playlists.flatMap(p => p.songs), ...state.recommendations]).map(withoutHistoryEntry);
   if (!tracks.length) { navigate('search'); return; }
   publishState({ dialog: {
     kind: 'queue', tracks,
@@ -572,7 +667,16 @@ function openQueuePicker() {
   } });
 }
 
+function setPlaybackVolume(value) {
+  playback.volume(value);
+  if (state.volume > 0) lastAudibleVolume = state.volume;
+}
+
 function toggleMute() {
+  if (state.muted && state.volume === 0) {
+    settingsActions.setVolume(lastAudibleVolume);
+    return;
+  }
   const muted = !state.muted;
   player.volume = muted ? 0 : state.volume;
   publishState({ muted });
@@ -604,7 +708,8 @@ const ui = {
     actions: { ...trackViewActions, play: playHomeTrack, navigate } },
   ...Object.fromEntries(Object.entries(collectionSnapshots).map(([route, snapshot]) => [route, {
     ...snapshot, ...presentation, route,
-    actions: { ...trackViewActions, play: key => playSavedTrack(route, key), browseFolder: settingsActions.browseFolder },
+    actions: { ...trackViewActions, play: key => playSavedTrack(route, key), browseFolder: settingsActions.browseFolder,
+      sortHistory: sort => publishState({ historySort: sort }) },
   }])),
   player: { ...playerProps, track: compactTrackSnapshot, expand: () => navigate('now') },
   now: { ...playerProps, track: expandedTrackSnapshot, promoteArtwork,
@@ -660,9 +765,15 @@ async function bootstrap() {
   state.theme = ['dark', 'light', 'oled'].includes(state.theme) ? state.theme : 'dark';
   themeController?.applyMode(state.theme);
   state.volume = Number.isFinite(Number(state.volume)) ? Number(state.volume) : 0.8;
-  state.liked = Array.isArray(state.liked) ? state.liked : []; state.likedSongs = Array.isArray(state.likedSongs) ? state.likedSongs : []; state.history = Array.isArray(state.history) ? state.history : []; state.playlists = Array.isArray(state.playlists) ? state.playlists : []; state.playCounts = state.playCounts || {};
+  state.liked = Array.isArray(state.liked) ? state.liked : []; state.likedSongs = Array.isArray(state.likedSongs) ? state.likedSongs : []; state.playlists = Array.isArray(state.playlists) ? state.playlists : []; state.playCounts = state.playCounts || {};
+  const savedHistory = Array.isArray(settings?.history) ? settings.history : [];
+  // Legacy profiles can contain multiple playback events per track, newest first.
+  state.history = dedupe([...savedHistory].reverse()).reverse();
+  if (state.history.length !== savedHistory.length) saveSettings({ history: state.history });
   state.musicFolder = settings?.musicFolder || ''; state.autoReplay = Boolean(settings?.autoReplay); state.syncLyrics = settings?.syncLyrics !== false; state.queue.setRepeat(state.autoReplay ? 'one' : 'off');
   state.songs = await api.getLocalSongs(); state.volume = Math.max(0, Math.min(1, state.volume)); player.volume = state.volume;
+  state.muted = state.volume === 0;
+  if (!state.muted) lastAudibleVolume = state.volume;
   try { const cacheFiles = await api.getCacheFiles(); state.cacheInfo = `${Array.isArray(cacheFiles) ? cacheFiles.length : 0} cached files`; } catch { state.cacheInfo = 'Cache information unavailable'; }
   playback = window.SeynPlayback.createPlaybackController({
     audio: player, api, state, queue: state.queue,

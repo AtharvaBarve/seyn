@@ -53,7 +53,7 @@ app.once('browser-window-created', (_, win) => {
   const error = (item) => item.resolve({ ok: false, code: 'provider-failed' });
   const text = (selector, expected) => until(() => js(
     `document.querySelector(${JSON.stringify(selector)})?.textContent === ${JSON.stringify(expected)}`), expected);
-  const playing = title => until(() => js(`state.playing && state.currentSong.title === "${title}" && state.history[0].title === "${title}"`), title);
+  const playing = title => until(() => js(`state.playing && state.currentSong.title === ${JSON.stringify(title)}`), title);
 
   web.once('did-finish-load', async () => {
     try {
@@ -135,7 +135,7 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await js('document.querySelector(".home-greeting").textContent'), greeting);
       assert.deepEqual(await shelf(), [beta.title]);
       assert.deepEqual(await rows(), [alpha.title, gamma.title]);
-      await text('#reactView .content-section:nth-of-type(2) h2', 'Made for you');
+      await text('#reactView .content-section:nth-of-type(2) h2', 'Discover');
       await click('#reactView .content-section .list [data-play]');
       await playing(alpha.title);
       assert.deepEqual(await queue(), [alpha.title, gamma.title]);

@@ -162,19 +162,19 @@ app.once('browser-window-created', (_, win) => {
       await current('Gamma #1');
       await order([]);
       await click('.hero-transport [data-action="repeat"]');
-      await when('state.queue.repeat === "all"');
+      await when('state.queue.repeat === "one"');
       const playbackId = await js('state.activePlaybackRequestId');
       await finishTrack();
-      await when(`state.playing && state.currentSong.title === "Alpha" && state.activePlaybackRequestId !== ${JSON.stringify(playbackId)}`);
+      await when(`state.playing && state.currentSong.title === "Gamma #1" && state.activePlaybackRequestId !== ${JSON.stringify(playbackId)}`);
       await click('.player-bar [data-action="repeat"]');
       await when('state.queue.repeat === "off"');
-      await click('.player-bar [data-action="next"]');
+      await click('.player-bar [data-action="previous"]');
       await current('Beta');
-      await order(['Beta', 'Gamma #1']);
+      await order(['Gamma #1']);
       await click('[data-clear-queue]');
       await order([]);
       await click('.player-bar [data-action="repeat"]');
-      await when('state.queue.repeat === "all"');
+      await when('state.queue.repeat === "one"');
 
       await js(`window.panelProbe = { audio: player, time: player.currentTime, source: player.currentSrc, pauses: 0 };
         player.addEventListener('pause', () => panelProbe.pauses++);`);
@@ -242,19 +242,36 @@ app.once('browser-window-created', (_, win) => {
           for (const [panel, selector] of [['queue', '.queue-row.current'], ['lyrics', '.lyric-line']]) {
             await tab(panel);
             await present(`#reactPanel ${selector}`);
-            const layout = (host) => js(`(() => {
-              const node = document.querySelector('${host} ${selector}');
+            const panelNode = `document.querySelector('#reactPanel ${selector}')`;
+            await js(`window.panelBeforeExpansion = ${panelNode}`);
+            const layout = () => js(`['#contextPanel', '.panel-tabs', '.panel-tab.active', '#reactPanel ${selector}'].map(selector => {
+              const node = document.querySelector(selector);
               const style = getComputedStyle(node);
-              const box = node.getBoundingClientRect();
-              return [document.documentElement.dataset.theme, style.display, style.color, style.fontSize, box.width, box.height];
-            })()`);
-            const actual = await layout('#reactPanel');
-            assert.equal(actual[0], theme);
-            assert.ok(actual[4] > 0 && actual[4] < width && actual[5] > 0);
-            await tab(panel === 'lyrics' ? 'queue' : 'lyrics');
-            await tab(panel);
-            await present(`#reactPanel ${selector}`);
-            assert.deepEqual(await layout('#reactPanel'), actual);
+              return [node.getBoundingClientRect().width, style.display, style.padding, style.borderRadius, style.fontSize];
+            })`);
+            const browsing = await layout();
+            assert.equal(await js('document.documentElement.dataset.theme'), theme);
+            assert.ok(browsing.every(([w]) => w > 0 && w < width));
+            assert.ok(await js(`(() => {
+              const field = document.querySelector('.starfield canvas').getBoundingClientRect();
+              const panel = contextPanel.getBoundingClientRect();
+              const style = getComputedStyle(contextPanel);
+              return field.left <= panel.left && field.right >= panel.right &&
+                field.top <= panel.top && field.bottom >= panel.bottom &&
+                style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.backgroundImage === 'none' &&
+                style.borderLeftWidth === '1px' && style.borderLeftColor !== 'rgba(0, 0, 0, 0)' && style.boxShadow === 'none' &&
+                getComputedStyle(contextPanel.querySelector('.panel-view')).animationName === 'none';
+            })()`));
+            await click('#miniPlayer');
+            await present('#reactView .now-playing');
+            assert.equal(await js(`state.panelOpen && state.panel === '${panel}' && ${panelNode} === window.panelBeforeExpansion`), true);
+            assert.deepEqual(await layout(), browsing);
+            // The compact overlay makes the workspace inert, so exercise the return route directly.
+            if (width <= 1100) await js('navigate("collapse-now")');
+            else await click('[data-collapse-now]');
+            await when('state.currentView !== "now" && !document.body.classList.contains("expanded-player")');
+            assert.equal(await js(`state.panelOpen && state.panel === '${panel}' && ${panelNode} === window.panelBeforeExpansion`), true);
+            assert.deepEqual(await layout(), browsing);
           }
         }
       }
@@ -264,6 +281,10 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await js('document.querySelector(".workspace").inert'), true);
       await key('Escape', 'Escape', 0);
       await when('!state.panelOpen && !document.querySelector(".workspace").inert');
+      await web.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+      await click('#playerLyrics');
+      await present('#reactPanel .lyric-line');
+      assert.equal(await js('getComputedStyle(document.querySelector(".panel-view")).animationName'), 'panel-enter');
       assert.equal(await js('player === panelProbe.audio && !player.paused'), true);
       assert.equal(requests.length, 4);
       console.log('Queue ordering, drag, keyboard, repeat, advancement, lyric lifecycle, seeking, recovery and layouts passed');

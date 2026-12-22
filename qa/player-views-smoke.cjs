@@ -10,7 +10,7 @@ const { setTimeout: wait } = require('node:timers/promises');
 const fixtures = process.argv[2];
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'seyn-player-views-'));
 app.setPath('userData', profile);
-fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ musicFolder: fixtures, volume: 0.05 }));
+fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ musicFolder: fixtures, volume: 0.05, autoReplay: true }));
 const requests = [];
 const cancellations = [];
 let lyricRequests = 0;
@@ -75,6 +75,9 @@ app.once('browser-window-created', (_, win) => {
   web.once('did-finish-load', async () => {
     try {
       await present('#reactPlayer #miniPlayer');
+      await when('document.querySelector("#reactPlayer [data-action=repeat]").ariaLabel === "Repeat one"');
+      await click('#reactPlayer [data-action="repeat"]');
+      await when('state.queue.repeat === "off"');
       web.debugger.attach('1.3');
       await web.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
       await setViewport(1280);
@@ -126,6 +129,11 @@ app.once('browser-window-created', (_, win) => {
       await when('player.volume === 0 && muteButton.ariaLabel === "Unmute" && expandedVolume.value === "0"');
       await click('#muteButton');
       await when('player.volume === 0.26 && expandedVolume.value === "0.26"');
+      await range('#volume', 0);
+      await when('player.volume === 0 && muteButton.ariaLabel === "Unmute"');
+      await click('#muteButton');
+      await when('player.volume === 0.26 && volume.value === "0.26"');
+      await until(() => saved().volume === 0.26, 'Restored volume was not persisted');
       await click('#playButton');
       await playing('Alpha');
       await when('document.querySelector(".hero-transport .play-button").ariaLabel === "Pause"');
@@ -157,39 +165,44 @@ app.once('browser-window-created', (_, win) => {
       await playing('Alpha');
       await click('#reactPlayer [data-action="next"]');
       await playing('Beta');
-      await click('#reactView [data-action="repeat"]');
-      await when('document.querySelector("#reactPlayer [data-action=repeat]").ariaLabel === "Repeat all"');
-      const firstPlaybackId = await js('state.activePlaybackRequestId');
+      await collapseNow();
+      await route('settings');
+      await click('#autoReplaySetting');
+      await until(() => saved().autoReplay === true, 'Repeat one was not persisted');
+      await when('document.querySelector("#reactPlayer [data-action=repeat]").ariaLabel === "Repeat one"');
+      await openNow();
+      await when('document.querySelector("#reactView [data-action=repeat]").ariaLabel === "Repeat one"');
+      const beforeReplay = await js('state.activePlaybackRequestId');
       await js('playback.seek(player.duration - 0.13)');
-      await when(`state.playing && state.currentSong.title === "Beta" && state.activePlaybackRequestId !== "${firstPlaybackId}"`);
-
-      for (const next of ['#reactView [data-action=next]', '#reactPlayer [data-action=next]']) {
-        const compact = '#reactPlayer [data-action=repeat]';
-        const expanded = '#reactView [data-action=repeat]';
-        const repeatIcon = async label => {
-          for (const selector of [compact, expanded]) {
-            await when(`document.querySelector('${selector}')?.title === '${label}'`);
-            assert.equal(await js(`document.querySelector('${selector}').ariaLabel`), label);
-          }
-          const paths = await js(`['${compact}', '${expanded}'].map(s => document.querySelector(s + ' path').getAttribute('d'))`);
-          assert.equal(paths[0], paths[1]);
-          return paths[0];
-        };
-        await repeatIcon('Repeat all');
-        await click(next);
-        await playing('Gamma #1');
-        assert.equal(await js('state.queue.repeat'), 'all');
-        await click('.hero-transport [data-action=previous]');
-        await playing('Beta');
-        await click(compact);
-        await repeatIcon('Repeat all');
-        await click(expanded);
-        await repeatIcon('Repeat off');
-        await click(compact);
+      await when(`state.playing && state.currentSong.title === "Beta" && state.activePlaybackRequestId !== "${beforeReplay}" && player.currentTime < 2`);
+      await click('#reactView [data-action="next"]');
+      await playing('Gamma #1');
+      await click('#reactView [data-action="previous"]');
+      await playing('Beta');
+      for (const [control, enabled] of [['#reactView', false], ['#reactPlayer', true], ['#reactView', false]]) {
+        await click(`${control} [data-action=repeat]`);
+        const label = enabled ? 'Repeat one' : 'Repeat off';
+        const selector = `#reactPlayer [data-action=repeat], #reactView [data-action=repeat]`;
+        await when(`[...document.querySelectorAll(${JSON.stringify(selector)})].every(button =>
+          button.ariaLabel === '${label}' && button.ariaPressed === '${enabled}' && button.classList.contains('active') === ${enabled})`);
+        assert.equal(await js('state.queue.repeat'), enabled ? 'one' : 'off');
+        await until(() => saved().autoReplay === enabled, 'Auto Replay toggle was not persisted');
       }
+      await js('playback.seek(player.duration - 0.13)');
+      await playing('Gamma #1');
+      const lastTrack = await js('state.activePlaybackRequestId');
+      await click('#reactView [data-action="next"]');
+      assert.equal(await js(`!player.paused && state.activePlaybackRequestId === ${JSON.stringify(lastTrack)}`), true);
+      await js('playback.seek(player.duration - 0.13)');
+      await when('player.ended && !state.playing && state.playbackStatus === "ended"');
 
       const low = artwork('forest');
       const high = artwork('ocean');
+      const providerCover = 'https://lh3.googleusercontent.com/album=w120-h120-l90-rj';
+      const cover = JSON.stringify({ thumbnail: providerCover, thumbnailLarge: providerCover });
+      const sources = await js(`[artUrl(${cover}), artUrl(${cover}, { size: 'compact' }),
+        artUrl(${cover}, { card: true }), artworkSources(${cover}).high]`);
+      assert.deepEqual(sources, [120, 120, 440, 1080].map(size => providerCover.replace('w120-h120', `w${size}-h${size}`)));
       const slow = { title: 'Slow track', source: 'youtube-music', videoId: 'player00001', thumbnail: artwork('amber') };
       const fast = { title: 'Fast track', source: 'youtube-music', videoId: 'player00002', thumbnail: low, thumbnailLarge: high };
       await js(`playSong(${JSON.stringify(slow)})`);
@@ -226,8 +239,12 @@ app.once('browser-window-created', (_, win) => {
         for (const theme of ['light', 'oled', 'dark']) {
           await collapseNow();
           await js(`settingsActions.setTheme('${theme}')`);
-          // Body text colour transitions between themes and is inherited by the player.
-          await wait(400);
+          await when(`document.documentElement.dataset.theme === '${theme}'`);
+          await js(`(() => {
+            getComputedStyle(document.body).color;
+            return Promise.allSettled(document.body.getAnimations()
+              .filter(animation => animation.transitionProperty === 'color').map(animation => animation.finished));
+          })()`);
           const geometry = selectors => js(`${JSON.stringify(selectors)}.map(selector => {
             const node = document.querySelector(selector);
             const { width, height } = node.getBoundingClientRect();
@@ -237,6 +254,10 @@ app.once('browser-window-created', (_, win) => {
           const compact = ['.player-bar', '.mini-track', '.player-controls', '.player-actions'];
           const expectedCompact = await geometry(compact);
           assert.ok(expectedCompact.every(([, w, h]) => w > 0 && w <= width && h > 0));
+          assert.deepEqual(await js(`[...document.querySelectorAll('.player-bar button, .player-bar input')].filter(node => {
+            const { left, top, width, height } = node.getBoundingClientRect();
+            return !node.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+          }).map(node => node.ariaLabel)`), []);
           await openNow();
           await wait(120);
           const expanded = ['.workspace', '.view-root', '.now-playing', '.now-center', '.now-copy', '.hero-art', '.hero-transport', '.expanded-volume'];

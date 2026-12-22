@@ -12,7 +12,7 @@ type Selection<T> = {
 type Controls = Readonly<{
   playing: boolean;
   shuffle: boolean;
-  repeat: 'off' | 'all';
+  autoReplay: boolean;
   volume: number;
   muted: boolean;
   openPanel: Panel | null;
@@ -34,7 +34,7 @@ type ExpandedTrack = Readonly<{
   artworkAlt: string;
 }>;
 
-type PlayerIcon = 'play' | 'pause' | 'shuffle' | 'previous' | 'next' | 'repeat' | 'mute' | 'volume' |
+type PlayerIcon = 'play' | 'pause' | 'shuffle' | 'previous' | 'next' | 'repeat' | 'repeatOne' | 'mute' | 'volume' |
   'lyrics' | 'queue' | 'down' | 'heart' | 'more';
 
 interface PlayerProps {
@@ -71,6 +71,7 @@ export interface NowPlayingProps extends PlayerProps {
 type ControlProps = Pick<PlayerProps, 'actions' | 'icons'> & { controls: Controls; expanded?: boolean };
 
 function Transport({ actions, icons, controls, expanded = false }: ControlProps) {
+  const repeatLabel = controls.autoReplay ? 'Repeat one' : 'Repeat off';
   return (
     <div className={expanded ? 'hero-transport' : 'transport'}>
       <button className={`transport-button${controls.shuffle ? ' active' : ''}`} data-action="shuffle" aria-label="Shuffle"
@@ -85,9 +86,9 @@ function Transport({ actions, icons, controls, expanded = false }: ControlProps)
       <button className="transport-button" data-action="next" aria-label="Next" onClick={actions.next}>
         {collectionIcon(icons.next)}
       </button>
-      <button className={`transport-button${controls.repeat !== 'off' ? ' active' : ''}`} data-action="repeat"
-        title={`Repeat ${controls.repeat}`} aria-label={`Repeat ${controls.repeat}`} aria-pressed={controls.repeat !== 'off'} onClick={actions.repeat}>
-        {collectionIcon(icons.repeat)}
+      <button className={`transport-button${controls.autoReplay ? ' active' : ''}`} data-action="repeat"
+        title={repeatLabel} aria-label={repeatLabel} aria-pressed={controls.autoReplay} onClick={actions.repeat}>
+        {collectionIcon(controls.autoReplay ? icons.repeatOne : icons.repeat)}
       </button>
     </div>
   );

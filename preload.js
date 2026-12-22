@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('seynWindow', {
 
 contextBridge.exposeInMainWorld('electronAPI', {
   searchYouTube: (query, source = 'youtube-music', requestId = '', category = 'search', detailed = false) => ipcRenderer.invoke('search-youtube', query, source, requestId, category, detailed),
+  getTrackRadio: (videoId, requestId) => ipcRenderer.invoke('get-track-radio', videoId, requestId),
   getLyrics: (videoId, source = 'youtube-music', requestId = '', detailed = false) => ipcRenderer.invoke('get-lyrics', videoId, source, requestId, detailed),
   setCurrentVideoId: (id = '') => ipcRenderer.invoke('set-current-video-id', id),
   downloadAudio: (video) => ipcRenderer.invoke('download-audio', video),

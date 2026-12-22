@@ -8,9 +8,8 @@
       void api.setSettings(patch).catch((error) => console.warn('[settings] save failed', error));
     }
 
-    function setRepeat(mode) {
-      const autoReplay = mode !== 'off';
-      state.queue.setRepeat(mode);
+    function setAutoReplay(autoReplay) {
+      state.queue.setRepeat(autoReplay ? 'one' : 'off');
       publish({ autoReplay });
       persist({ autoReplay });
     }
@@ -25,22 +24,23 @@
         setVolume(value);
         persist({ volume: state.volume });
       },
-      setAutoReplay(enabled) {
-        setRepeat(enabled ? 'all' : 'off');
-      },
-      cycleRepeat() {
-        const nextMode = { off: 'all', all: 'off' };
-        setRepeat(nextMode[state.queue.repeat]);
+      setAutoReplay,
+      toggleRepeat() {
+        setAutoReplay(!state.autoReplay);
       },
       setSyncLyrics(syncLyrics) {
         publish({ syncLyrics });
         persist({ syncLyrics });
       },
       async browseFolder() {
-        const songs = await api.browseMusicFolder();
-        if (songs == null) return;
-        const { musicFolder } = await api.getSettings();
-        publish({ songs, musicFolder });
+        try {
+          const songs = await api.browseMusicFolder();
+          if (songs == null) return;
+          const { musicFolder } = await api.getSettings();
+          publish({ songs, musicFolder });
+        } catch (error) {
+          console.warn('[settings] could not change music folder', error);
+        }
       },
       async clearCache() {
         await api.clearCache([state.currentSong?.videoId].filter(Boolean));

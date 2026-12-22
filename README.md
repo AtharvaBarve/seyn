@@ -67,14 +67,14 @@ The project owner remains responsible for reviewing, testing, and maintaining th
 - Auto-replay and context-aware next-track playback
 - Synchronized lyrics when timing information is available
 - Likes shared between song rows, the player, and the Likes view
-- First-play history
+- Listening history with one entry per track, ordered by first play or song title
 - User-created playlists
 - Playlist ordering
 - Playlist folders
 - Add and remove playlist actions
 - Local settings and library data
 - Local caching of downloaded audio and artwork
-- Lightweight recommendation signals based on local usage
+- YouTube Music radio recommendations based on played and liked tracks
 
 ---
 
@@ -338,6 +338,10 @@ Downloaded audio and artwork are cached locally.
 Seyn stores history, play counts, likes, playlists and preferences in `seyn.sqlite` in Electron’s user data directory. On first launch it imports `settings.json`, falling back to `settings.json.bak` or an older `vitune-settings.json` profile. SQLite commits each change immediately. JSON recovery copies refresh within about two seconds and on normal exit.
 
 To recover from a damaged database, quit Seyn, back up the profile directory, move `seyn.sqlite` and any matching journal files aside, and restart with a valid `settings.json`. Changes since the last JSON snapshot may be lost.
+
+For personalized recommendations, Seyn selects a few YouTube Music tracks locally using your likes and play counts. It requests radio results for those track IDs from YouTube Music.
+
+Seyn does not require users to upload their personal music library to a Seyn server.
 
 ### Repository Safety
 

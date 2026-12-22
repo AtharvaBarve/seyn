@@ -11,6 +11,7 @@ import { QueuePanel } from './QueuePanel';
 import { CompactPlayer, NowPlaying } from './PlayerViews';
 import { collectionIcon } from './collection/TrackCollection';
 import { DialogView, type Dialog } from './Dialogs';
+import { Starfield } from './particles/Starfield';
 
 class Boundary extends Component<{ children: ReactNode; label: string; dismiss?: () => void }> {
   state = { failed: false };
@@ -126,6 +127,7 @@ function App({ ui }: { ui: UI }) {
     <Boundary key={name} label={name}><Region ui={ui} name={name} /></Boundary>;
   return <>
     {ui.bridge && <WindowControls bridge={ui.bridge} />}
+    <Starfield />
     <div className={panelOpen ? 'app-shell' : 'app-shell panel-collapsed'}>
       <aside className="sidebar" aria-label="Primary navigation">
         <div className="brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span><span>Seyn</span></div>
@@ -165,10 +167,16 @@ function App({ ui }: { ui: UI }) {
           <button id="closeContextPanel" className="icon-button panel-close" aria-label="Collapse context panel"
             onClick={ui.closePanel}>{icon('close')}</button>
         </div>
-        <div id="panelContent" className="panel-content"><div id="reactPanel">{panelOpen && region(panel)}</div></div>
+        <div id="panelContent" className="panel-content">
+          <div id="reactPanel">
+            {panelOpen && <div key={panel} className="panel-view">{region(panel)}</div>}
+          </div>
+        </div>
       </aside>
     </div>
-    <footer className="player-bar" aria-label="Playback controls"><div id="reactPlayer">{region('player')}</div></footer>
+    <footer className="player-bar" aria-label="Playback controls">
+      <div id="reactPlayer">{region('player')}</div>
+    </footer>
     {dialog && <Boundary label="dialog" dismiss={ui.dismiss}><DialogView dialog={dialog} dismiss={ui.dismiss} /></Boundary>}
   </>;
 }

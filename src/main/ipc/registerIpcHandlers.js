@@ -62,12 +62,22 @@ function registerIpcHandlers({ ipcMain, windowProvider, settings, cache, library
       return detailed === true ? { ok: false, code: 'invalid' } : [];
     }
     const normalizedSource = normalizeSearchSource(source);
-    const normalizedCategory = ['search', 'similar'].includes(category) ? category : 'search';
+    const normalizedCategory = ['search', 'similar', 'recommendations'].includes(category) ? category : 'search';
     return metadataResult(detailed, [], {
       category: normalizedCategory,
       key: searchCacheKey(query, normalizedSource, normalizedCategory),
       requestId: normalizeRequestId(requestId),
       execute: id => media.searchYoutube(query, normalizedSource, id),
+    });
+  });
+
+  ipcMain.handle('get-track-radio', (_, videoId, requestId) => {
+    if (!isSafeVideoId(videoId)) return { ok: false, code: 'invalid' };
+    return metadataResult(true, [], {
+      category: 'recommendations',
+      key: `radio|youtube-music|${videoId}`,
+      requestId: normalizeRequestId(requestId),
+      execute: id => media.getTrackRadio(videoId, id),
     });
   });
 

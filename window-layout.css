@@ -1,7 +1,17 @@
 body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   height: 100dvh;
+  position: relative;
+  isolation: isolate;
+}
+.starfield.particles-container {
+  position: absolute;
+  grid-area: 2 / 1 / 4 / 2;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
 }
 .window-titlebar {
   display: flex;
@@ -64,19 +74,23 @@ body {
 .now-panel-actions button:is(:hover, [aria-expanded="true"]) { background: var(--surface-2); color: var(--text); }
 .expanded-player .view-root { overflow: auto; }
 .expanded-player .view { height: auto; min-height: 100%; }
-.expanded-player .now-playing { min-height: 0; padding: 60px 0 18px; }
+.expanded-player .now-playing { min-height: 0; padding: clamp(60px, calc(100dvh - 860px), 84px) 0 18px; }
 .expanded-player .hero-art-wrap { width: min(100%, 540px, clamp(165px, calc(100dvh - 470px), 540px)); }
 .expanded-player .hero-art { width: 100%; }
 
 @media (max-width: 1100px) {
   body:not(.expanded-player), body.expanded-player { --sidebar: 172px; --panel: 0px; }
+  .app-shell { --context-overlay-width: 360px; }
+  .app-shell:not(.panel-collapsed) .workspace {
+    /* Keep workspace content out from under the translucent overlay. */
+    clip-path: inset(0 min(var(--context-overlay-width), calc(100% - 16px)) 0 0);
+  }
   .app-shell .context-panel.open {
     position: absolute;
     inset: 0 0 0 auto;
-    width: min(360px, calc(100% - var(--sidebar) - 16px));
-    background: var(--surface);
+    width: min(var(--context-overlay-width), calc(100% - var(--sidebar) - 16px));
     z-index: 4;
-    box-shadow: -12px 0 32px rgb(0 0 0 / 24%);
+    box-shadow: none;
   }
   .player-bar {
     grid-template-columns: minmax(0,1fr) minmax(255px,1.4fr) minmax(172px,.8fr);

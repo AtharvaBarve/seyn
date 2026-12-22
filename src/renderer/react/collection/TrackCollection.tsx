@@ -4,6 +4,7 @@ import type { MouseEvent, ReactNode } from 'react';
 
 export type Track = Readonly<{
   id?: string;
+  historyEntryId?: string;
   title?: string;
   artist?: string;
   author?: string;
@@ -56,9 +57,11 @@ export function EmptyState({ title, description, children }: { title: string; de
   return <div className="empty"><div><strong>{title}</strong><span>{description}</span>{children}</div></div>;
 }
 
-export function TrackArtwork({ url, fallback, alt = '' }: { url: string; fallback: string; alt?: string }) {
-  return <img src={url} alt={alt} draggable={false} onError={({ currentTarget }) => {
-    if (currentTarget.src !== fallback) currentTarget.src = fallback;
+export function TrackArtwork({ url, backup, fallback, alt = '' }: { url: string; backup?: string; fallback: string; alt?: string }) {
+  return <img src={url} alt={alt} draggable={false} decoding="async" onError={({ currentTarget }) => {
+    const failed = currentTarget.getAttribute('src');
+    if (failed === url && backup && backup !== url) currentTarget.src = backup;
+    else if (failed !== fallback) currentTarget.src = fallback;
   }} />;
 }
 
@@ -106,22 +109,25 @@ const TrackRow = memo(function TrackRow({
 
 interface TrackCollectionProps extends TrackPresentation, TrackCollectionSnapshot {
   actions: TrackActions;
+  history?: boolean;
 }
 
 export function TrackCollection({
-  tracks, liked, currentKey, playing, actions, trackKey, icons, artUrl, fallbackArt, formatTime,
+  tracks, liked, currentKey, playing, actions, trackKey, icons, artUrl, fallbackArt, formatTime, history = false,
 }: TrackCollectionProps) {
   const rows = useMemo(() => {
     const occurrences = new Map<string, number>();
     return tracks.map(track => {
       const songKey = trackKey(track);
+      if (history && track.historyEntryId) return { track, songKey, key: track.historyEntryId };
       const occurrence = occurrences.get(songKey) ?? 0;
       occurrences.set(songKey, occurrence + 1);
       return { track, songKey, key: JSON.stringify([songKey, occurrence]) };
     });
-  }, [tracks, trackKey]);
+  }, [tracks, trackKey, history]);
   const likedKeys = useMemo(() => new Set(liked), [liked]);
   const reorderable = Boolean(actions.editTrack);
+  const currentHistoryIndex = history ? rows.findIndex(row => row.songKey === currentKey) : -1;
 
   function activate(event: MouseEvent<HTMLDivElement>) {
     if (!(event.target instanceof Element)) return;
@@ -139,7 +145,7 @@ export function TrackCollection({
   }
 
   function renderRow({ track, songKey, key }: typeof rows[number], index: number) {
-    const current = currentKey === songKey;
+    const current = history ? index === currentHistoryIndex : currentKey === songKey;
     return <TrackRow key={key} track={track} songKey={songKey} index={index}
       current={current} playing={current && playing} liked={likedKeys.has(songKey)}
       showLike={Boolean(actions.like)} showAdd={Boolean(actions.add)} reorderable={reorderable}

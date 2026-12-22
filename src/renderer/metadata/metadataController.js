@@ -37,6 +37,7 @@
       cancelAll() { [...active.keys()].forEach(cancel); },
       cancelKind(kind) { [...active.entries()].filter(([, activeKind]) => activeKind === kind).forEach(([id]) => cancel(id)); },
       search(query, source, category = 'search') { return request(category, (id) => api.searchYouTube(query, source, id, category, true)); },
+      radio(videoId) { return request('recommendations', (id) => api.getTrackRadio(videoId, id)); },
       lyrics(videoId, source) { return request('lyrics', (id) => api.getLyrics(videoId, source, id, true)); },
     };
   }
