@@ -84,7 +84,7 @@ The project owner remains responsible for reviewing, testing, and maintaining th
 
 To run Seyn from source, you need:
 
-- Node.js 20 or newer
+- Node.js 20 or newer (use Node.js 24 or newer to run the SQLite tests)
 - Python 3
 - FFmpeg available on `PATH`
 - `yt-dlp` available on `PATH`
@@ -335,7 +335,9 @@ This includes:
 
 Downloaded audio and artwork are cached locally.
 
-Seyn does not require users to upload their personal music library to a Seyn server.
+Seyn stores history, play counts, likes, playlists and preferences in `seyn.sqlite` in Electron’s user data directory. On first launch it imports `settings.json`, falling back to `settings.json.bak` or an older `vitune-settings.json` profile. SQLite commits each change immediately. JSON recovery copies refresh within about two seconds and on normal exit.
+
+To recover from a damaged database, quit Seyn, back up the profile directory, move `seyn.sqlite` and any matching journal files aside, and restart with a valid `settings.json`. Changes since the last JSON snapshot may be lost.
 
 ### Repository Safety
 

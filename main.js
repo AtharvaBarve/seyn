@@ -1,10 +1,10 @@
-const { app, BrowserWindow, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('node:url');
 const { registerWindowControls } = require('./src/main/ipc/windowControls');
 const { searchYoutube, getLyricsFromVideo, resolvePlaybackSource, downloadAudio, cancelDownload, cancelRequest, getActiveCachePaths, CACHE_DIR, audioPathById, thumbPathById } = require('./src/main/services/youtubeService');
 const { scanMusicFolder } = require('./src/main/services/libraryService');
-const { createSettingsService } = require('./src/main/services/settingsService');
+const { createProfileService } = require('./src/main/services/profileService');
 const { createCacheService } = require('./src/main/services/cacheService');
 const { createMetadataService } = require('./src/main/services/metadataService');
 const { registerIpcHandlers } = require('./src/main/ipc/registerIpcHandlers');
@@ -58,13 +58,28 @@ app.whenReady().then(() => {
     cancelRequest,
     emitMetric: (metric) => console.info('[seyn-performance]', JSON.stringify({ timestamp: new Date().toISOString(), ...metric })),
   });
+  const reportedSettingsProblems = new Set();
+  const settings = createProfileService(app.getPath('userData'), {
+    onProblem(problem, error) {
+      if (reportedSettingsProblems.has(problem)) return;
+      reportedSettingsProblems.add(problem);
+      if (error) console.warn('[profile] storage problem', error);
+      const unreadable = problem === 'unreadable';
+      void dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: 'Seyn settings',
+        message: unreadable ? 'Seyn could not recover your settings' : 'Seyn could not update its settings backup',
+        detail: unreadable
+          ? `Seyn is using temporary defaults and will leave your files untouched. To recover your data, restore a valid seyn.sqlite or move it aside to import a valid settings.json in ${app.getPath('userData')} and restart Seyn.`
+          : 'Your current settings are available. Check that the settings folder is writable and has free space.',
+      }).catch((dialogError) => console.warn('[settings] warning dialog failed', dialogError));
+    },
+  });
+  app.once('will-quit', () => settings.close());
   registerIpcHandlers({
     ipcMain,
     windowProvider: () => mainWindow,
-    settings: createSettingsService(
-      path.join(app.getPath('userData'), 'settings.json'),
-      path.join(app.getPath('userData'), 'vitune-settings.json'),
-    ),
+    settings,
     cache,
     metadata,
     library: { scanMusicFolder },

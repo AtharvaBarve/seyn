@@ -58,7 +58,7 @@ app.once('browser-window-created', (_, win) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(node, '${value}');
     node.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  const saved = () => JSON.parse(fs.readFileSync(path.join(profile, 'settings.json'), 'utf8'));
+  const saved = () => require('./read-profile.cjs')(profile);
   const setViewport = (width, height = 860) => web.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
     width, height, deviceScaleFactor: 1, mobile: false,
   });

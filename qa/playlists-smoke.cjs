@@ -10,7 +10,7 @@ const [fixtures, output, mode, previousProfile] = process.argv.slice(2);
 const profile = previousProfile || fs.mkdtempSync(path.join(os.tmpdir(), 'seyn-playlists-'));
 const settingsPath = path.join(profile, 'settings.json');
 app.setPath('userData', profile);
-const disk = () => JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+const disk = () => require('./read-profile.cjs')(profile);
 const track = (id, title) => ({ id, title, artist: 'Fixture Artist', duration: '1:05', source: 'local',
   path: path.join(fixtures, id === 'beta' ? 'Beta.mp3' : 'Alpha.mp3') });
 const alpha = track('alpha', 'Alpha');

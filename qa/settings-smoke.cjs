@@ -36,7 +36,7 @@ app.once('browser-window-created', (_, win) => {
   const route = name => click(`.nav-item[data-route="${name}"]`);
   const media = () => js(`({time: player.currentTime, paused: player.paused, source: player.currentSrc,
     same: player === window.audioBefore, pauses: window.pauses})`);
-  const saved = () => JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  const saved = () => require('./read-profile.cjs')(profile);
   async function until(read, message) {
     for (let attempt = 0; attempt < 300; attempt++) {
       const result = await read();

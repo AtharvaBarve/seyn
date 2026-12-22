@@ -129,7 +129,7 @@ app.once('browser-window-created', (_, win) => {
         { bubbles:true, cancelable:true, dataTransfer:transfer }));`);
       await when('selectedPlaylist().songs[1000].id === "song-0"');
       await wait(250);
-      assert.equal(JSON.parse(fs.readFileSync(settings)).playlists.at(-1).songs[1000].id, 'song-0');
+      assert.equal(require('./read-profile.cjs')(profile).playlists.at(-1).songs[1000].id, 'song-0');
       const rss = [];
       for (let i = 0; i < 12; i++) {
         await route('home');
