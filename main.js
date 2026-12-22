@@ -10,7 +10,8 @@ const { createMetadataService } = require('./src/main/services/metadataService')
 const { registerIpcHandlers } = require('./src/main/ipc/registerIpcHandlers');
 
 let mainWindow;
-const entryPage = path.join(__dirname, 'index.html');
+const entryUrl = pathToFileURL(path.join(__dirname, 'index.html'));
+if (app.commandLine.hasSwitch('seyn-calendar-preview')) entryUrl.searchParams.set('preview', 'calendar');
 const customTitleBar = process.platform === 'linux' && !app.commandLine.hasSwitch('seyn-native-title-bar');
 
 if (process.platform === 'linux' && process.getuid && process.getuid() === 0) {
@@ -41,12 +42,12 @@ function createWindow() {
     win.on('maximize', publish);
     win.on('unmaximize', publish);
   }
-  mainWindow.loadFile(entryPage);
+  mainWindow.loadURL(entryUrl.href);
 }
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
-  registerWindowControls(ipcMain, () => customTitleBar ? mainWindow : null, pathToFileURL(entryPage).href);
+  registerWindowControls(ipcMain, () => customTitleBar ? mainWindow : null, entryUrl.href);
   createWindow();
   const configuredCacheLimit = Number(process.env.SEYN_CACHE_MAX_BYTES);
   const cache = createCacheService(CACHE_DIR, {

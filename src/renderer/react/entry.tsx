@@ -187,5 +187,8 @@ function App({ ui }: { ui: UI }) {
 }
 
 export function mountApp(container: HTMLElement, ui: UI) {
+  if (new URLSearchParams(window.location.search).get('preview') === 'calendar') {
+    document.documentElement.classList.add('calendar-preview');
+  }
   createRoot(container).render(<Boundary label="Seyn"><App ui={ui} /></Boundary>);
 }
