@@ -44,4 +44,4 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## Project-owned work
 
-Original Seyn source code and project-authored assets are reserved under `LICENSE`. The supplied Seyn logo is used as the application branding asset.
+Seyn’s original source code is licensed under the [MIT License](LICENSE). All rights are reserved for the Seyn logo, project branding, and other project-authored assets. Their use requires prior written permission from the copyright holder.

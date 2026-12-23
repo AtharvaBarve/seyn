@@ -2,6 +2,7 @@
   "name": "seyn-desktop",
   "version": "2.0.0",
   "description": "Seyn desktop music player",
+  "license": "MIT",
   "author": {
     "name": "Seyn",
     "email": "barveatharva57@gmail.com"

@@ -384,11 +384,11 @@ Seyn does not claim ownership of ViTune source code, assets, trademarks, or othe
 
 See [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) for the attribution boundary.
 
-Original Seyn source code and project-authored assets are copyright © 2026 Seyn contributors and are reserved under [`LICENSE`](LICENSE).
+Seyn’s original source code is copyright © 2026 Seyn contributors and is licensed under the [MIT License](LICENSE).
 
 Dependencies remain subject to their respective licenses. Their license terms are not transferred to Seyn.
 
-The Seyn logo in `assets/seyn-logo.png` is the project-provided logo asset.
+All rights are reserved for the Seyn logo (including `assets/seyn-logo.png` and its icon variants), project branding, and other project-authored assets. Their use requires prior written permission from the copyright holder.
 
 ---
 
@@ -426,4 +426,4 @@ For security-related issues, see [`SECURITY.md`](SECURITY.md).
 
 ## License
 
-See [`LICENSE`](LICENSE) for the project's licensing terms.
+Seyn’s original source code is licensed under the [MIT License](LICENSE). All rights are reserved for the Seyn logo, project branding, and other project-authored assets. Third-party materials remain subject to their own terms, as described in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
